@@ -255,12 +255,15 @@ footer .pill{flex:none}
 .tick{flex:1;min-width:160px;overflow:hidden;white-space:nowrap;font:500 11px/20px var(--f-mono);color:var(--o2);text-transform:uppercase;mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
 .tick span{display:inline-block;animation:tick 120s linear infinite}
 @keyframes tick{to{transform:translateX(-50%)}}
-.alertbar{flex:1;min-width:160px;height:20px;border:0;border-radius:10px;background:#d8241a;color:#fff;font:700 14px/20px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 14px;cursor:pointer;animation:blink 1s steps(1) infinite}
+.alertbar{flex:1;min-width:160px;height:20px;border:0;border-radius:10px;background:#d8241a;color:#fff;font:700 14px/20px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-align:left;padding:0 14px;cursor:pointer;animation:blink 1s steps(1) infinite}
 .alertbar small{font:500 10px var(--f-mono);opacity:.8;margin-left:10px;letter-spacing:0}
+.alertbar .mq{display:inline-block;will-change:transform}
+@keyframes mq{to{transform:translateX(var(--mq))}}
 @keyframes blink{50%{background:#3a0705;color:#ff5a48;box-shadow:inset 0 0 0 1.5px #ff5a48}}
-.status{display:flex;gap:8px;min-width:0;overflow:hidden;flex:0 1 auto;font:500 10px var(--f-mono);color:var(--dim);white-space:nowrap}
-.status i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);margin-right:3px;vertical-align:1px}
-.status .ok i{background:var(--good)} .status .err i{background:var(--bad)} .status .load i{background:var(--warn)}
+.status{flex:none;width:118px;height:20px;position:relative;overflow:hidden;border:1px solid var(--line2);border-radius:10px;cursor:help}
+.srot span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:5px;font:500 10.5px var(--f-mono);color:var(--dim);white-space:nowrap;transition:transform .45s ease,opacity .45s ease}
+.srot i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.srot .ok i{background:var(--good)} .srot .load i{background:var(--warn)} .srot .err i{background:var(--bad)} .srot .err{color:var(--bad)}
 
 /* dialog */
 dialog{background:#000;color:var(--fg);border:1.5px solid var(--o1);border-radius:14px;padding:0;width:min(620px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto}
@@ -281,7 +284,7 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
 .wtxt{margin:0;font:500 12.5px/1.5 var(--f-mono);color:var(--fg);text-transform:none}
 .wtxt.dim{color:var(--dim);font-size:11px}
 
-@media (max-width:1400px){ .body{grid-template-columns:230px minmax(0,1fr) 300px} .big{font-size:36px} .clk .utc{font-size:36px} .call{font-size:36px} .clk .d{font-size:10.5px} .status span:nth-child(n+5){display:none} .mcount,.cursorinfo{max-width:200px} .modes{max-width:calc(100% - 420px)} }
+@media (max-width:1400px){ .body{grid-template-columns:230px minmax(0,1fr) 300px} .big{font-size:36px} .clk .utc{font-size:36px} .call{font-size:36px} .clk .d{font-size:10.5px} .mcount,.cursorinfo{max-width:200px} .modes{max-width:calc(100% - 420px)} }
 @media (max-width:1150px){
   .panes{flex-wrap:wrap;height:auto} .panes .slot{flex:1 1 150px;height:150px} .panes .slot.empty{flex:0 0 30px}
 }
@@ -422,7 +425,7 @@ dialog::backdrop{background:rgba(0,0,0,.75)}
     <div class="pill" style="background:var(--o1)">HamDeck</div>
     <div class="tick" id="tickBox" aria-hidden="true"><span id="ticker">--</span></div>
     <button type="button" class="alertbar" id="alertBar" hidden role="alert" title="Kliknij, aby pokazać na mapie i zamknąć"></button>
-    <div class="status" id="status"></div>
+    <div class="status" id="status" aria-label="Stan pobierania danych"><div class="srot" id="srot"></div></div>
     <div class="pill" style="background:var(--lav);width:40px"></div>
   </footer>
 </div>
@@ -682,10 +685,24 @@ const S={spots:[],sw:{},kp:[],xray:[],dx:null,sats:[],satPos:{},passes:{},world:
   status:{},deWx:null,dxWx:null,hoverSpot:null,selSpotId:null,tabInfo:{},
   aprs:new Map(),aprsSince:0,aprsState:"init",aprsSel:null,
   sondes:[],sondePred:{},sondeTrack:null,sondeSel:null};
+const STATUS_NAMES={spots:"Spoty",sw:"NOAA",xray:"GOES",wx:"Pogoda",tle:"TLE",map:"Mapa",aurora:"Zorza",aprs:"APRS",sondes:"Sondy",muf:"MUF",psk:"PSK",habs:"Balony"};
 function setStatus(k,v){S.status[k]=v;renderStatus()}
+// The footer shows one source at a time, sliding down every 2.5 s; sources with an error come up
+// every other turn. Hovering lists all of them.
+function rotateStatus(){
+  const keys=Object.keys(S.status);if(!keys.length)return;
+  const errs=keys.filter(k=>S.status[k].s==="err");rotateStatus.n=(rotateStatus.n||0)+1;
+  let k;if(errs.length&&rotateStatus.n%2===0)k=errs[(rotateStatus.e=(rotateStatus.e||0)+1)%errs.length];
+  else{rotateStatus.i=((rotateStatus.i??-1)+1)%keys.length;k=keys[rotateStatus.i]}
+  const v=S.status[k],box=document.getElementById("srot"),old=box.lastElementChild,n=document.createElement("span");
+  n.className=v.s;n.innerHTML=`<i></i>${esc(STATUS_NAMES[k]||k)} ${v.s==="err"?"błąd":v.t?hmU(v.t):"…"}`;
+  n.style.transform="translateY(-100%)";n.style.opacity="0";box.appendChild(n);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{n.style.transform="translateY(0)";n.style.opacity="1";
+    if(old){old.style.transform="translateY(100%)";old.style.opacity="0";setTimeout(()=>old.remove(),500)}}));
+}
+setInterval(rotateStatus,2500);
 function renderStatus(){
-  const names={spots:"Spoty",sw:"NOAA",xray:"GOES",wx:"Pogoda",tle:"TLE",map:"Mapa",aurora:"Zorza",aprs:"APRS",sondes:"Sondy",muf:"MUF",psk:"PSK",habs:"Balony"};
-  document.getElementById("status").innerHTML=Object.entries(S.status).map(([k,v])=>`<span class="${v.s}" title="${esc(v.msg||"")}"><i></i>${names[k]||k} ${v.t?hmU(v.t):""}</span>`).join("");
+  document.getElementById("status").title=Object.entries(S.status).map(([k,v])=>`${STATUS_NAMES[k]||k}: ${v.s==="ok"?"pobrano":v.s==="err"?"błąd":"pobieranie"}${v.t?" "+hmU(v.t)+" UTC":""}${v.msg?" · "+v.msg:""}`).join("\n");
 }
 async function getJSON(url,key){
   setStatus(key,{s:"load"});
@@ -1202,9 +1219,12 @@ function alertNext(){
   if(!a){bar.hidden=true;$("tickBox").hidden=false;return}
   ALERT.log.unshift(a);ALERT.log.length=Math.min(ALERT.log.length,30);
   $("tickBox").hidden=true;bar.hidden=false;
-  bar.innerHTML=`⚠ ${esc(a.text)}<small>${hmU(a.t)} UTC${ALERT.q.length?` · +${ALERT.q.length}`:""}</small>`;
+  bar.innerHTML=`<span class="mq">⚠ ${esc(a.text)}<small>${hmU(a.t)} UTC${ALERT.q.length?` · +${ALERT.q.length}`:""}</small></span>`;
   bar.style.animation="none";void bar.offsetWidth;bar.style.animation="";
-  beep();ALERT.timer=setTimeout(alertNext,ALERT_MS);
+  // text longer than the bar scrolls back and forth instead of being cut off
+  const mq=bar.firstElementChild,over=mq.scrollWidth-(bar.clientWidth-28);let ms=ALERT_MS;
+  if(over>0){const sec=Math.max(3,over/45);mq.style.setProperty("--mq",`-${Math.ceil(over)}px`);mq.style.animation=`mq ${sec}s linear 1s infinite alternate`;ms=Math.max(ALERT_MS,(2*sec+2.5)*1000)}
+  beep();ALERT.timer=setTimeout(alertNext,ms);
 }
 $("alertBar").addEventListener("click",()=>{const a=ALERT.cur;if(a&&a.action)try{a.action()}catch(e){}alertNext()});
 let audioCtx=null;
@@ -1918,16 +1938,28 @@ $("sReset").addEventListener("click",()=>{CFG.slots=structuredClone(DEFAULTS.slo
 /* ======================= boot ======================= */
 renderDE();renderLayout();renderMapTools();renderView();renderStatus();updateTicker();tickClock();maybeWelcome();
 setInterval(tickClock,1000);
+// Network refresh: each source on its own interval, skipped while the tab is hidden;
+// when the tab comes back, whatever is overdue is fetched at once.
+const JOBS=[];
+function every(ms,fn){JOBS.push({ms,fn,last:Date.now()})}
+function runJobs(){if(document.hidden)return;const now=Date.now();JOBS.forEach(j=>{if(now-j.last>=j.ms){j.last=now;try{j.fn()}catch(e){}}})}
+setInterval(runJobs,5e3);document.addEventListener("visibilitychange",runJobs);
 loadWorld();loadSpots();loadSpaceWx();loadXray();loadWx("de");loadTLE();if(CFG.layers.aurora)loadAurora();
-loadAPRS();loadSondes();if(CFG.layers.muf)loadMuf();
-setInterval(()=>{if(CFG.layers.muf)loadMuf()},15*60e3);setInterval(()=>{updateTicker();renderBandCond()},6e4);
-setInterval(loadAPRS,10e3);setInterval(loadSondes,30e3);
-loadHabs();setInterval(loadHabs,2*60e3);
-setInterval(loadSpots,60e3);setInterval(loadSpaceWx,5*60e3);setInterval(loadXray,3*60e3);
-setInterval(()=>{loadWx("de");if(S.dx)loadWx("dx")},15*60e3);setInterval(renderSDO,15*60e3);
-setInterval(()=>{updateSats();drawMap()},5e3);setInterval(()=>{if(CFG.layers.aurora)loadAurora()},10*60e3);
-setInterval(loadTLE,6*36e5);
-pskConnect();loadPskHistory();setInterval(loadPskHistory,5*60e3);setInterval(()=>{pskPrune();renderPSK();drawMapSoon()},60e3);
+loadAPRS();loadSondes();if(CFG.layers.muf)loadMuf();loadHabs();
+every(15e3,loadAPRS);            // local bridge
+every(90e3,loadSpots);           // Spothole
+every(60e3,loadSondes);          // SondeHub radiosondes
+every(5*60e3,loadHabs);          // SondeHub amateur
+every(5*60e3,loadXray);          // NOAA GOES X-ray
+every(10*60e3,loadSpaceWx);      // NOAA indices
+every(15*60e3,()=>{if(CFG.layers.muf)loadMuf()});      // KC2G renders every 15 min
+every(30*60e3,()=>{if(CFG.layers.aurora)loadAurora()}); // 900 kB file
+every(30*60e3,()=>{loadWx("de");if(S.dx)loadWx("dx")}); // Open-Meteo
+every(30*60e3,renderSDO);        // NASA SDO image
+every(12*36e5,loadTLE);          // CelesTrak, also cached for 6 h
+setInterval(()=>{updateTicker();renderBandCond()},6e4);
+setInterval(()=>{updateSats();drawMap()},5e3);
+pskConnect();loadPskHistory();every(10*60e3,loadPskHistory);setInterval(()=>{pskPrune();renderPSK();drawMapSoon()},60e3);
 </script>
 </body>
 </html>
