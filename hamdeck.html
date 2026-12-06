@@ -1,0 +1,1933 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HamDeck</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Antonio:wght@400;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/satellite.js/5.0.0/satellite.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.10.1/mqtt.min.js"></script>
+<!-- APRS symbol icons: aprs.fi symbol set by Heikki Hannikainen OH7LZB, CC BY-SA 2.0 (github.com/hessu/aprs-symbols) -->
+<style>
+/* Layout: console frame — left nav rail | header, row of small data panes, then station column · map · live list, ticker at the bottom */
+:root{
+  --bg:#000; --panel:#000; --panel2:#1a1108; --line:#3a2814; --line2:#5a3e1e;
+  --o1:#ff9933; --o2:#ffb070; --gold:#ffcc66; --lav:#cc99cc; --blue:#9aa6ff; --sky:#88bbee; --red:#dd6655; --tan:#cc9966; --rose:#e0889a;
+  --fg:#f4e4cf; --txt:#ffcc99; --dim:#b8915f; --faint:#6e5a40;
+  --amber:#ff9933; --amber-d:#a8641e; --cyan:#7fd4ff;
+  --good:#6fdc8c; --warn:#ffd04a; --bad:#ff5a48;
+  --f-disp:"Antonio", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --f-body:"JetBrains Mono", ui-monospace, Consolas, monospace;
+  --f-mono:"JetBrains Mono", ui-monospace, Consolas, monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.35 var(--f-body);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* ---------- frame ---------- */
+.frame{display:grid;height:100%;grid-template-columns:84px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;gap:6px;
+  padding:6px max(6px,env(safe-area-inset-right,0px)) 6px max(6px,env(safe-area-inset-left,0px))}
+.rail{grid-row:1/5;display:flex;flex-direction:column;gap:4px;min-height:0}
+.rail .cap{height:64px;background:var(--o1);border-top-left-radius:42px;flex:none}
+.rail .fill{flex:1;background:var(--o1);border-bottom-left-radius:42px;min-height:30px}
+.navp{border:0;height:34px;flex:none;display:flex;align-items:flex-end;justify-content:flex-end;padding:0 8px 4px;cursor:pointer;
+  font:600 14px/1 var(--f-disp);letter-spacing:.06em;color:#000;text-transform:uppercase}
+.navp:hover{filter:brightness(1.15)}
+.navp[aria-pressed="true"]{box-shadow:inset -6px 0 0 #fff}
+.navp.gap{margin-top:8px}
+.rail{overflow-y:auto;scrollbar-width:none}
+.rsec{margin-top:8px;font:600 11px/1 var(--f-disp);letter-spacing:.14em;color:var(--o2);text-transform:uppercase;text-align:right;padding:0 4px 2px}
+.rlayers{display:flex;flex-direction:column;gap:3px}
+.rlayers .lp{height:23px;border-radius:0;padding:0 8px;justify-content:flex-end;font-size:12.5px;letter-spacing:.05em}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:10px;min-width:0;height:64px}
+.call{font:700 44px/1 var(--f-disp);letter-spacing:.04em;color:var(--o1);white-space:nowrap}
+.subt{font:600 12px/1.25 var(--f-disp);letter-spacing:.14em;color:var(--o2);text-transform:uppercase;white-space:nowrap}
+.subt span{display:block;color:var(--dim);font-weight:400}
+.bars{flex:1;display:flex;gap:6px;align-items:center;min-width:0}
+.pill{height:22px;border-radius:11px;display:flex;align-items:center;padding:0 12px;font:600 13px/1 var(--f-disp);letter-spacing:.08em;color:#000;white-space:nowrap;overflow:hidden;text-transform:uppercase}
+.pill.grow{flex:1;min-width:30px}
+button.pill{border:0;cursor:pointer}
+button.pill:hover{filter:brightness(1.15)}
+.hside{flex:1 1 0;min-width:0;display:flex;align-items:baseline;gap:12px}
+.hgrid{font:600 22px/1 var(--f-disp);letter-spacing:.1em;color:var(--o2)}
+.hclock{flex:none;text-align:center}
+.hutc{font:600 46px/1 var(--f-disp);color:var(--txt);font-variant-numeric:tabular-nums;letter-spacing:.03em;white-space:nowrap}
+.hutc small{font-size:18px;color:var(--o1);margin-left:6px;letter-spacing:.1em}
+.hdate{font:600 13px/1.2 var(--f-disp);letter-spacing:.16em;color:var(--o2);text-transform:uppercase;margin-top:2px}
+.station{text-align:right;font:700 15px/1.15 var(--f-disp);letter-spacing:.1em;color:var(--o1);text-transform:uppercase;white-space:nowrap}
+.station span{display:block;font-weight:400;font-size:12px;color:var(--dim)}
+
+/* ---------- boxes (shared panel style) ---------- */
+.box{position:relative;border:1.5px solid var(--o1);border-radius:14px;background:var(--panel);padding:8px 10px;min-width:0;min-height:0;display:flex;flex-direction:column}
+.bh{display:flex;align-items:center;gap:6px;margin-bottom:6px;min-width:0}
+.lbl{display:inline-flex;align-items:center;gap:5px;border:1.5px solid var(--o1);border-radius:7px;padding:2px 8px;font:600 13px/1.1 var(--f-disp);letter-spacing:.08em;color:var(--o1);text-transform:uppercase;background:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+button.lbl{cursor:pointer}
+button.lbl::after{content:"▾";font-size:10px;opacity:.6}
+button.lbl:hover{background:var(--o1);color:#000}
+.plbl{cursor:pointer}
+.plbl::after{content:"▾";font-size:10px;opacity:.55}
+.plbl:hover{background:var(--o1);color:#000}
+.tag{margin-left:auto;font:500 10px var(--f-mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bb{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.src-note{font:500 9.5px var(--f-mono);color:var(--faint);text-transform:uppercase;letter-spacing:.06em}
+
+/* ---------- top pane row ---------- */
+.panes{display:flex;gap:6px;height:158px;min-width:0}
+.slot{flex:1 1 0;min-width:0;display:flex}
+.slot>.box{flex:1}
+.slot.empty{flex:0 0 30px}
+.slot.empty button{flex:1;border:1.5px dashed var(--line2);border-radius:14px;background:none;color:var(--faint);cursor:pointer;font:700 16px var(--f-disp)}
+.slot.empty button:hover{border-color:var(--o1);color:var(--o1)}
+.big{font:600 44px/1 var(--f-disp);color:var(--txt);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.mid{font:600 26px/1 var(--f-disp);color:var(--txt)}
+.cap2{font:500 10px/1.3 var(--f-mono);color:var(--dim);text-transform:uppercase}
+.pv{display:flex;flex-direction:column;justify-content:space-between;flex:1;min-height:0}
+.pv .row2{display:flex;align-items:flex-end;justify-content:space-between;gap:6px}
+.spark{width:100%;height:46px;display:block}
+
+/* clock pane */
+.clk .d{font:500 12px var(--f-mono);color:var(--o2);text-transform:uppercase;display:flex;justify-content:space-between;gap:6px}
+.clk .utc{font:600 46px/1 var(--f-disp);color:var(--txt);font-variant-numeric:tabular-nums;margin:4px 0 2px;white-space:nowrap}
+.clk .utc small{display:none}
+.clk .l{font:500 12px var(--f-mono);color:var(--dim)}
+.clk .l b{color:var(--txt);font-weight:500}
+
+/* sun pane */
+.sunwrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.sunwrap img{height:100%;max-height:96px;aspect-ratio:1;border-radius:50%;object-fit:cover;background:#110800}
+
+/* band conditions */
+.bc{width:100%;border-collapse:collapse;font:500 11px var(--f-mono)}
+.bc th{font:600 11px var(--f-disp);letter-spacing:.06em;color:var(--o2);text-align:left;padding:1px 2px;position:static;background:none;border:0;text-transform:uppercase}
+.bc td{padding:1px 2px;border:0;white-space:nowrap}
+.q0{color:var(--bad)} .q1{color:var(--warn)} .q2{color:var(--good)}
+
+/* moon pane */
+.moonp{display:flex;gap:8px;align-items:center;flex:1;min-height:0}
+.moonp canvas{width:60px;height:60px;flex:none}
+.mtxt{min-width:0;font:500 10.5px/1.45 var(--f-mono);color:var(--dim)}
+.mtxt div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mtxt #mAzEl{font:600 15px/1.2 var(--f-disp);color:var(--txt)}
+
+/* key/value lists */
+.kv{display:grid;grid-template-columns:auto 1fr;gap:1px 8px;margin:0;font:500 11.5px var(--f-mono)}
+.kv dt{color:var(--o2);text-transform:uppercase;font:600 12px/1.35 var(--f-disp);letter-spacing:.06em}
+.kv dd{margin:0;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- body ---------- */
+.body{display:grid;grid-template-columns:250px minmax(0,1fr) 340px;gap:6px;min-height:0}
+.lcol{display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.lcol>*{flex:none}
+.lcol .slot{flex:none;display:block}
+.lcol .slot.empty{height:30px}
+.lcol .slot.empty button{width:100%;height:100%}
+.decall{font:700 24px/1 var(--f-disp);color:var(--o1);letter-spacing:.04em}
+.pills{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.lp{border:0;border-radius:12px;width:100%;height:24px;padding:0 12px;text-align:left;font:600 13px/1 var(--f-disp);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;color:#000;display:flex;align-items:center;justify-content:space-between}
+.lp[aria-pressed="false"]{background:transparent!important;color:var(--faint);box-shadow:inset 0 0 0 1.5px var(--line2)}
+.lp[aria-pressed="false"]:hover{color:var(--o2)}
+.lp small{font:500 10px var(--f-mono);opacity:.75}
+
+/* map */
+.mapbox{position:relative;padding:0;overflow:hidden;background:#04101c}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;display:block}
+.mlbl{position:absolute;top:8px;left:12px;pointer-events:none}
+.mlbl b{display:block;font:700 22px/1 var(--f-disp);letter-spacing:.08em;color:var(--o1)}
+.mlbl span{display:block;font:500 10px/1.4 var(--f-mono);color:var(--dim);text-transform:uppercase}
+.mde{position:absolute;top:8px;right:12px;text-align:right;font:600 12px/1.25 var(--f-disp);letter-spacing:.08em;color:var(--o2);pointer-events:none;text-transform:uppercase}
+.mde span{display:block;color:var(--txt);font:500 11px var(--f-mono)}
+.zoombtns{position:absolute;top:52px;right:10px;display:flex;flex-direction:column;gap:3px}
+.zoombtns button{width:28px;height:28px;background:rgba(0,0,0,.75);border:1.5px solid var(--o1);border-radius:8px;color:var(--o1);font:700 16px/1 var(--f-disp);cursor:pointer}
+.zoombtns button:hover{background:var(--o1);color:#000}
+.blegend{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:2px}
+.blegend button{border:0;border-radius:8px;height:15px;width:58px;font:600 11px/1 var(--f-disp);color:#000;cursor:pointer;text-align:right;padding:0 7px;letter-spacing:.04em}
+.blegend button[aria-pressed="false"]{opacity:.28}
+.mcount{position:absolute;left:12px;bottom:8px;max-width:250px;font:500 10.5px/1.5 var(--f-mono);color:var(--dim);text-transform:uppercase;pointer-events:none}
+.mcount b{color:var(--txt);font-weight:500}
+.modes{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:flex;gap:4px;flex-wrap:wrap-reverse;justify-content:center;width:max-content;max-width:calc(100% - 540px);min-width:200px}
+.modes button{border:1.5px solid var(--o1);background:rgba(0,0,0,.8);color:var(--o1);border-radius:10px;height:22px;padding:0 10px;font:600 12px/1 var(--f-disp);letter-spacing:.08em;cursor:pointer;text-transform:uppercase}
+.modes button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:#000}
+.modes button:hover{border-color:var(--gold)}
+.cursorinfo{position:absolute;bottom:8px;right:12px;max-width:250px;font:500 10.5px var(--f-mono);color:var(--dim);pointer-events:none;text-align:right}
+.clearbtn{position:absolute;top:52px;left:12px;border:1.5px solid var(--cyan);background:rgba(0,0,0,.85);color:var(--cyan);border-radius:10px;height:24px;padding:0 10px;font:600 12px/1 var(--f-disp);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.clearbtn:hover{background:var(--cyan);color:#000}
+.tip{position:absolute;pointer-events:none;background:rgba(0,0,0,.95);border:1.5px solid var(--o1);border-radius:8px;padding:6px 9px;font:11.5px var(--f-mono);white-space:nowrap;z-index:5}
+.tip b{color:var(--cyan)}
+
+/* right column: live views */
+.rcol{min-height:0}
+.view{display:flex;flex-direction:column;min-height:0;flex:1}
+.filters{display:flex;gap:3px;flex-wrap:wrap;align-items:center;margin-bottom:4px}
+.filters .sep{width:1px;height:14px;background:var(--line2);margin:0 3px}
+.chip{background:transparent;border:1px solid var(--line2);border-radius:9px;padding:1px 7px;font:600 11px var(--f-disp);letter-spacing:.05em;cursor:pointer;color:var(--dim);text-transform:uppercase}
+.chip:hover{color:var(--txt)}
+.chip[aria-pressed="true"]{border-color:var(--gold);color:#000;background:var(--gold)}
+table{width:100%;border-collapse:collapse;font:500 11.5px var(--f-mono)}
+th{position:sticky;top:0;background:#000;text-align:left;font:600 11px var(--f-disp);letter-spacing:.08em;color:var(--o2);text-transform:uppercase;padding:2px 4px;border-bottom:1px solid var(--line2);z-index:1}
+td{padding:2px 4px;border-bottom:1px solid #1a1208;white-space:nowrap;color:var(--txt)}
+td.n,th.n{text-align:right}
+td.d{color:var(--dim)}
+td.ell{max-width:110px;overflow:hidden;text-overflow:ellipsis}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--panel2)}
+tbody tr.sel{background:rgba(127,212,255,.13)}
+td.cs{color:var(--fg);font-weight:700}
+.bdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:0}
+.src{font:600 10px var(--f-disp);letter-spacing:.05em;padding:0 4px;border-radius:4px;color:#000}
+.empty{padding:18px 8px;text-align:center;color:var(--dim);white-space:normal;line-height:1.5}
+.empty code,.mempty code{color:var(--gold);background:var(--panel2);padding:1px 5px;border-radius:4px}
+.sicon{display:inline-block;vertical-align:-2px;margin-right:5px;flex:none;overflow:visible}
+.asym{display:inline-block;width:16px;height:16px;margin-right:5px;vertical-align:-3px;background-repeat:no-repeat;flex:none}
+.pskline{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;font:500 11px var(--f-mono);align-items:baseline}
+.pskline b{font:600 20px/1 var(--f-disp);color:var(--txt)}
+.pskbands{display:flex;flex-wrap:wrap;gap:3px;margin:5px 0}
+.pskbands span{font:600 11px/1 var(--f-disp);color:#000;border-radius:7px;padding:2px 6px}
+.sym{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;font:700 9px var(--f-mono);color:#000;margin-right:5px;vertical-align:-3px}
+.up{color:var(--good)} .down{color:#ff9f43}
+
+/* solar details view */
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:8px}
+.tile{border:1px solid var(--line2);border-radius:9px;padding:4px 7px}
+.tile span{display:block;font:600 11px var(--f-disp);letter-spacing:.08em;color:var(--o2);text-transform:uppercase}
+.tile b{font:600 22px/1.15 var(--f-disp);color:var(--txt)}
+.tile small{font-size:9.5px;color:var(--dim);display:block}
+.tile.good b{color:var(--good)} .tile.warn b{color:var(--warn)} .tile.bad b{color:var(--bad)}
+.sub2{font:600 12px var(--f-disp);letter-spacing:.1em;color:var(--o2);text-transform:uppercase;margin:6px 0 2px;display:flex;justify-content:space-between}
+.sub2 span{font:500 10px var(--f-mono);color:var(--dim);letter-spacing:0;text-transform:none}
+.scales{display:flex;gap:6px}
+.scale{flex:1;display:flex;flex-direction:column;align-items:center;border:1px solid var(--line2);border-radius:9px;padding:3px}
+.scale b{font:700 22px/1 var(--f-disp)}
+.scale span{font:600 10px var(--f-disp);letter-spacing:.1em;color:var(--dim)}
+.lv0{color:var(--good)} .lv1{color:var(--warn)} .lv2{color:#ff9f43} .lv3{color:var(--bad)}
+svg text{font-family:var(--f-mono)}
+.chart{width:100%;display:block}
+
+/* lists in panes */
+.minilist{display:flex;flex-direction:column;font-size:11.5px}
+.mrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:1px 2px;border-radius:4px;cursor:pointer}
+.mrow:hover{background:var(--panel2)}
+.mrow b{font:700 11.5px var(--f-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.mrow .dim{font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .n{font:500 10.5px var(--f-mono);color:var(--dim);text-align:right;white-space:nowrap}
+.mempty{color:var(--dim);font-size:11px;padding:6px 2px;line-height:1.45}
+.target{font:500 11px var(--f-mono);color:var(--cyan);margin:0 0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.target.ex{color:var(--faint)}
+.hint{font-size:9.5px;color:var(--faint);margin-top:4px;line-height:1.35}
+.hm text{font-size:9.5px;fill:var(--dim)}
+.bandbars{display:grid;grid-template-columns:auto 1fr auto;gap:2px 6px;align-items:center;font:500 10.5px var(--f-mono)}
+.bandbars .bbar{height:7px;background:#1a1208;border-radius:3px;overflow:hidden}
+.bandbars .bbar i{display:block;height:100%}
+.bcn{display:grid;grid-template-columns:48px 1fr auto;gap:6px;align-items:center;font:500 11px var(--f-mono);padding:1px 0}
+.bcn em{font-style:normal;font:600 12px var(--f-disp)}
+.bcn b{color:var(--fg)}
+.bcn span{color:var(--dim);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.satlist{display:flex;flex-direction:column;font-size:11.5px}
+.sat{display:grid;grid-template-columns:1fr auto auto;gap:8px;padding:2px 3px;border-radius:4px;cursor:pointer;align-items:center}
+.sat:hover{background:var(--panel2)}
+.sat.sel{background:rgba(255,153,51,.12)}
+.sat b{font:700 11.5px var(--f-mono);color:var(--fg)}
+
+/* menu */
+.menu{position:fixed;z-index:20;background:#000;border:1.5px solid var(--o1);border-radius:10px;padding:5px;min-width:200px;max-height:70vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.8)}
+.menu button{display:flex;width:100%;justify-content:space-between;gap:12px;background:none;border:0;border-radius:6px;padding:4px 8px;text-align:left;cursor:pointer;font:600 13px/1.2 var(--f-disp);letter-spacing:.06em;color:var(--txt);text-transform:uppercase}
+.menu button:hover{background:var(--o1);color:#000}
+.menu button small{font:500 10px var(--f-mono);color:var(--dim);text-transform:none;letter-spacing:0}
+.menu button:hover small{color:#000}
+.menu button.cur{color:var(--gold)}
+.menu hr{border:0;border-top:1px solid var(--line2);margin:4px 2px}
+.menu .off{color:var(--red)}
+
+/* ticker */
+footer{display:flex;align-items:center;gap:8px;height:20px;min-width:0}
+footer .pill{flex:none}
+.tick{flex:1;min-width:160px;overflow:hidden;white-space:nowrap;font:500 11px/20px var(--f-mono);color:var(--o2);text-transform:uppercase;mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
+.tick span{display:inline-block;animation:tick 120s linear infinite}
+@keyframes tick{to{transform:translateX(-50%)}}
+.alertbar{flex:1;min-width:160px;height:20px;border:0;border-radius:10px;background:#d8241a;color:#fff;font:700 14px/20px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 14px;cursor:pointer;animation:blink 1s steps(1) infinite}
+.alertbar small{font:500 10px var(--f-mono);opacity:.8;margin-left:10px;letter-spacing:0}
+@keyframes blink{50%{background:#3a0705;color:#ff5a48;box-shadow:inset 0 0 0 1.5px #ff5a48}}
+.status{display:flex;gap:8px;min-width:0;overflow:hidden;flex:0 1 auto;font:500 10px var(--f-mono);color:var(--dim);white-space:nowrap}
+.status i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--faint);margin-right:3px;vertical-align:1px}
+.status .ok i{background:var(--good)} .status .err i{background:var(--bad)} .status .load i{background:var(--warn)}
+
+/* dialog */
+dialog{background:#000;color:var(--fg);border:1.5px solid var(--o1);border-radius:14px;padding:0;width:min(620px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.75)}
+.dlg{padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.dlg h3{margin:0;font:700 22px var(--f-disp);letter-spacing:.1em;color:var(--o1);text-transform:uppercase}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px 14px}
+.fgrid label{display:flex;flex-direction:column;gap:3px;font:600 12px var(--f-disp);letter-spacing:.06em;color:var(--o2);text-transform:uppercase}
+.fgrid label.full{grid-column:1/-1}
+.fgrid input,.fgrid select{background:#000;border:1.5px solid var(--line2);border-radius:7px;padding:6px 8px;font:500 12.5px var(--f-mono);color:var(--txt);text-transform:none;letter-spacing:0}
+.fgrid input:focus,.fgrid select:focus{border-color:var(--o1);outline:none}
+.dlgbtns{display:flex;justify-content:flex-end;gap:8px}
+.dlgbtns button{border:0;border-radius:12px;height:26px;padding:0 16px;font:600 14px var(--f-disp);letter-spacing:.08em;cursor:pointer;text-transform:uppercase}
+.fsec{grid-column:1/-1;font:700 14px var(--f-disp);letter-spacing:.12em;color:var(--o1);text-transform:uppercase;border-top:1px solid var(--line2);padding-top:8px;margin-top:2px}
+.testbtn{border:1.5px solid var(--red);background:none;color:var(--red);border-radius:12px;height:30px;font:600 13px var(--f-disp);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.testbtn:hover{background:var(--red);color:#000}
+.err{color:var(--bad);font-size:12px;min-height:16px}
+.wtxt{margin:0;font:500 12.5px/1.5 var(--f-mono);color:var(--fg);text-transform:none}
+.wtxt.dim{color:var(--dim);font-size:11px}
+
+@media (max-width:1400px){ .body{grid-template-columns:230px minmax(0,1fr) 300px} .big{font-size:36px} .clk .utc{font-size:36px} .call{font-size:36px} .clk .d{font-size:10.5px} .status span:nth-child(n+5){display:none} .mcount,.cursorinfo{max-width:200px} .modes{max-width:calc(100% - 420px)} }
+@media (max-width:1150px){
+  .panes{flex-wrap:wrap;height:auto} .panes .slot{flex:1 1 150px;height:150px} .panes .slot.empty{flex:0 0 30px}
+}
+@media (max-width:980px){
+  html,body{height:auto}
+  .frame{height:auto;grid-template-columns:1fr}
+  .rail{grid-row:auto;flex-direction:row;flex-wrap:wrap;order:2}
+  .rail .cap,.rail .fill{display:none}
+  .navp{flex:1 1 70px;border-radius:10px;justify-content:center;align-items:center;padding:0}
+  .navp.gap{margin-top:0}
+  .rsec{display:none} .rlayers{flex-direction:row;flex-wrap:wrap;flex-basis:100%} .rlayers .lp{flex:1 1 70px;width:auto;border-radius:10px;justify-content:center}
+  header{height:auto;flex-wrap:wrap} .bars{order:3;flex-basis:100%}
+  .body{grid-template-columns:1fr}
+  .mapbox{height:62vw;min-height:300px;order:-1}
+  .lcol{overflow:visible} .rcol{height:520px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.alertbar{box-shadow:inset 0 0 0 2px #fff}}
+</style>
+</head>
+<body>
+<div class="frame">
+  <nav class="rail" aria-label="Widok listy po prawej">
+    <div class="cap"></div>
+    <button class="navp" type="button" data-view="spots" style="background:var(--lav)">DX</button>
+    <button class="navp" type="button" data-view="aprs" style="background:var(--sky)">APRS</button>
+    <button class="navp" type="button" data-view="sondes" style="background:var(--rose)">Sondy</button>
+    <button class="navp" type="button" data-view="sats" style="background:var(--blue)">Saty</button>
+    <button class="navp" type="button" data-view="psk" style="background:#a6d86b">PSK</button>
+    <button class="navp" type="button" data-view="solar" style="background:var(--o2)">Słońce</button>
+    <button class="navp gap" type="button" id="navLocal" style="background:var(--tan)">Okolica</button>
+    <button class="navp" type="button" id="btnSettings" style="background:var(--gold)">Ustaw</button>
+    <div class="rsec">Warstwy</div>
+    <div class="rlayers" id="layerPills" aria-label="Warstwy mapy"></div>
+    <div class="fill"></div>
+  </nav>
+
+  <header>
+    <div class="hside">
+      <div class="call" id="hCall">SP0CALL</div>
+      <div class="hgrid" id="hGrid" title="Lokator stacji">KO02MF</div>
+    </div>
+    <div class="hclock"><div class="hutc" id="hUtc">--:--:--<small>UTC</small></div><div class="hdate" id="hDate">--</div></div>
+    <div class="hside"></div>
+  </header>
+
+  <div class="panes" id="topPanes"></div>
+
+  <div class="body">
+    <div class="lcol" id="leftCol">
+      <div id="leftSlots" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+
+    <section class="box mapbox" id="mapbox">
+      <canvas id="map" aria-label="Mapa świata z linią szarości, konturami MUF, spotami DX, APRS i satelitami"></canvas>
+      <div class="mlbl"><b>Ziemia</b><span id="mSub">czas rzeczywisty · aktywne stacje</span><span id="mSrc">MUF: prop.kc2g.com</span></div>
+      <div class="mde">Stacja DE<span id="mDe">--</span></div>
+      <div class="zoombtns" aria-label="Powiększenie mapy">
+        <button type="button" id="zIn" title="Przybliż (lub kółko myszy)">+</button>
+        <button type="button" id="zOut" title="Oddal">−</button>
+        <button type="button" id="zReset" title="Cała mapa">⤢</button>
+      </div>
+      <div class="blegend" id="bandLegend" aria-label="Filtr pasm spotów"></div>
+      <div class="mcount" id="mCount"></div>
+      <div class="cursorinfo" id="cursorinfo"></div>
+      <div class="modes" id="modes" aria-label="Widok mapy"></div>
+      <button type="button" class="clearbtn" id="clearDx" hidden title="Usuń trasę i zaznaczenie (Esc)">✕ Wyczyść cel</button>
+      <div class="tip" id="tip" hidden></div>
+    </section>
+
+    <section class="box rcol" id="rcol">
+      <div class="bh"><span class="lbl" id="viewTitle">Spoty DX (na żywo)</span><span class="tag" id="tabInfo">--</span></div>
+      <div class="view" data-view="spots">
+        <div class="filters" id="filters"></div>
+        <div class="bb"><table>
+          <thead><tr><th>Znak</th><th>Emisja</th><th class="n">kHz</th></tr></thead>
+          <tbody id="spotBody"><tr><td colspan="3" class="empty">Ładowanie spotów…</td></tr></tbody>
+        </table></div>
+      </div>
+      <div class="view" data-view="aprs" hidden>
+        <div class="filters" id="aprsFilters"></div>
+        <div class="bb"><table>
+          <thead><tr><th>Stacja</th><th>Typ</th><th class="n">km</th><th class="n">Temu</th></tr></thead>
+          <tbody id="aprsBody"></tbody>
+        </table></div>
+      </div>
+      <div class="view" data-view="sondes" hidden>
+        <div class="filters" id="sondeTabs">
+          <button type="button" class="chip" data-st="met" aria-pressed="true" title="Radiosondy meteorologiczne w zasięgu">Meteo <span id="nMet">0</span></button>
+          <button type="button" class="chip" data-st="ham" aria-pressed="false" title="Balony amatorskie z amateur.sondehub.org, cały świat">Amatorskie <span id="nHam">0</span></button>
+        </div>
+        <div class="bb"><table>
+          <thead id="sondeHead"><tr><th>Seria</th><th class="n">Wys.</th><th class="n">Vv</th><th class="n">km</th><th>Ląd.</th></tr></thead>
+          <tbody id="sondeBody"><tr><td colspan="5" class="empty">Ładowanie radiosond…</td></tr></tbody>
+        </table></div>
+      </div>
+      <div class="view" data-view="sats" hidden>
+        <div class="bb"><div class="satlist" id="satList"><div class="empty">Ładowanie TLE…</div></div></div>
+        <div class="hint" id="satT"></div>
+      </div>
+      <div class="view" data-view="psk" hidden>
+        <div class="filters" id="pskTabs">
+          <button type="button" class="chip" data-psk="tx" aria-pressed="true" title="Stacje, które odebrały Twój sygnał">Słyszą mnie <span id="pskNtx">0</span></button>
+          <button type="button" class="chip" data-psk="rx" aria-pressed="false" title="Stacje, które odebrał Twój odbiornik">Słyszę <span id="pskNrx">0</span></button>
+        </div>
+        <div class="filters" id="pskBands"></div>
+        <div class="bb"><table>
+          <thead><tr><th>Znak</th><th>Pasmo</th><th class="n">SNR</th><th class="n">km</th><th class="n">Temu</th></tr></thead>
+          <tbody id="pskBody"></tbody>
+        </table></div>
+        <div class="hint" id="pskHint"></div>
+      </div>
+      <div class="view" data-view="solar" hidden>
+        <div class="bb">
+          <div class="tiles">
+            <div class="tile" id="tSfi"><span>SFI</span><b>--</b><small>10.7 cm</small></div>
+            <div class="tile" id="tSsn"><span>SSN</span><b>--</b><small>plamy</small></div>
+            <div class="tile" id="tKp"><span>Kp</span><b>--</b><small>teraz</small></div>
+            <div class="tile" id="tA"><span>A</span><b>--</b><small>dobowy</small></div>
+            <div class="tile" id="tWind"><span>Wiatr</span><b>--</b><small>km/s</small></div>
+            <div class="tile" id="tBz"><span>Bz / Bt</span><b>--</b><small>nT</small></div>
+          </div>
+          <div class="sub2">Indeks Kp <span>3 dni + prognoza</span></div>
+          <svg class="chart" id="kpChart" viewBox="0 0 296 110" role="img" aria-label="Wykres indeksu Kp"></svg>
+          <div class="sub2">Promieniowanie X <span id="xClass">--</span></div>
+          <svg class="chart" id="xChart" viewBox="0 0 296 110" role="img" aria-label="Strumień promieniowania X z GOES, 6 godzin"></svg>
+          <div class="sub2">Skale NOAA <span id="swUpd">--</span></div>
+          <div class="scales" title="R – zaniki radiowe, S – burze protonowe, G – burze geomagnetyczne">
+            <div class="scale"><b id="scR">R–</b><span>RADIO</span></div>
+            <div class="scale"><b id="scS">S–</b><span>PROTONY</span></div>
+            <div class="scale"><b id="scG">G–</b><span>GEOMAG</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <div class="pill" style="background:var(--o1)">HamDeck</div>
+    <div class="tick" id="tickBox" aria-hidden="true"><span id="ticker">--</span></div>
+    <button type="button" class="alertbar" id="alertBar" hidden role="alert" title="Kliknij, aby pokazać na mapie i zamknąć"></button>
+    <div class="status" id="status"></div>
+    <div class="pill" style="background:var(--lav);width:40px"></div>
+  </footer>
+</div>
+
+<!-- pane catalogue: each pane is placed into a slot, the rest wait here -->
+<div id="parking" hidden>
+  <section class="box" data-w="de"><div class="bh"><span class="lbl">Stacja DE</span><span class="tag" id="deTz"></span></div>
+    <div class="bb"><div class="decall" id="deCall">SP0CALL</div>
+      <dl class="kv" style="margin-top:4px"><dt>Lokator</dt><dd id="deGrid">--</dd><dt>QTH</dt><dd id="deLL">--</dd><dt>Wschód</dt><dd id="deRise">--</dd>
+        <dt>Zachód</dt><dd id="deSet">--</dd><dt>Dzień</dt><dd id="deDay">--</dd><dt>Słońce</dt><dd id="hSunEl">--</dd></dl></div></section>
+  <section class="box clk" data-w="clock"><div class="bh"><span class="lbl">Data / czas (UTC)</span></div>
+    <div class="pv"><div class="d"><span id="date">--</span><span id="mjd">--</span></div>
+      <div class="utc" id="utc">--:--:--</div>
+      <div class="l">LOKALNIE <b id="local">--</b></div></div></section>
+  <section class="box" data-w="sun"><div class="bh"><span class="lbl">Słońce</span><span class="tag" id="sdoLbl">193 Å</span></div>
+    <div class="sunwrap" id="sdoWrap" title="Kliknij, aby zmienić filtr SDO"><img id="sdoImg" alt="Aktualny obraz Słońca z sondy SDO" src=""></div>
+    <div class="src-note">NASA / SDO · kliknij: inny filtr</div></section>
+  <section class="box" data-w="ssn"><div class="bh"><span class="lbl">SSN</span></div>
+    <div class="pv"><div class="row2"><svg class="spark" id="ssnSpark" viewBox="0 0 100 46" preserveAspectRatio="none" aria-hidden="true"></svg><div class="big" id="pSsn">--</div></div>
+      <div class="src-note">liczba plam · 60 dni · NOAA</div></div></section>
+  <section class="box" data-w="sfi"><div class="bh"><span class="lbl">SFI 10.7 cm</span></div>
+    <div class="pv"><div class="row2"><svg class="spark" id="sfiSpark" viewBox="0 0 100 46" preserveAspectRatio="none" aria-hidden="true"></svg><div class="big" id="pSfi">--</div></div>
+      <div class="src-note">strumień radiowy · NOAA</div></div></section>
+  <section class="box" data-w="kp"><div class="bh"><span class="lbl">Planetarne Kp</span></div>
+    <div class="pv"><div class="big" id="pKp" style="text-align:right">--</div><svg class="spark" id="kpSpark" viewBox="0 0 100 46" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="src-note" id="pKpNote">3 dni · NOAA</div></div></section>
+  <section class="box" data-w="bandcond"><div class="bh"><span class="lbl">Warunki pasm</span></div>
+    <div class="bb"><table class="bc"><thead><tr><th>Pasma</th><th>Dzień</th><th>Noc</th></tr></thead><tbody id="bcBody"></tbody></table>
+      <div class="src-note" style="margin-top:3px">szacunek dla DE · SFI, Kp</div></div></section>
+  <section class="box" data-w="wx"><div class="bh"><span class="lbl">Pogoda (WX)</span><span class="tag" id="wxTz"></span></div>
+    <div class="pv"><div class="big" id="wxT">--</div><div class="cap2" id="wxD" style="color:var(--txt)">--</div><div class="cap2" id="wxD2">open-meteo</div></div></section>
+  <section class="box" data-w="moon"><div class="bh"><span class="lbl" id="moonLbl">Księżyc</span></div>
+    <div class="moonp"><canvas id="moonCv" width="144" height="144"></canvas>
+      <div class="mtxt"><div id="mPhase">--</div><div id="mAzEl">--</div><div id="mRS">--</div><div id="mDist">--</div></div></div>
+    <span id="mIllum" hidden></span></section>
+  <section class="box" data-w="xray"><div class="bh"><span class="lbl">Promieniowanie X</span></div>
+    <div class="pv"><div class="row2"><svg class="spark" id="xSpark" viewBox="0 0 100 46" preserveAspectRatio="none" aria-hidden="true"></svg><div class="big" id="pX">--</div></div>
+      <div class="src-note">GOES · 6 h · klasa rozbłysków</div></div></section>
+  <section class="box" data-w="wind"><div class="bh"><span class="lbl">Wiatr słoneczny</span></div>
+    <div class="pv"><div class="row2"><div class="big" id="pWind">--</div><div class="cap2">km/s</div></div>
+      <dl class="kv"><dt>Bz</dt><dd id="pBz">--</dd><dt>Bt</dt><dd id="pBt">--</dd></dl></div></section>
+  <section class="box" data-w="dx"><div class="bh"><span class="lbl" style="color:var(--cyan);border-color:var(--cyan)">Cel DX</span><span class="tag" id="dxSrc">kliknij mapę</span></div>
+    <div class="bb"><div class="decall" id="dxCall" style="color:var(--cyan);font-size:20px">—</div>
+      <dl class="kv"><dt>Lokator</dt><dd id="dxGrid">--</dd><dt>QTH</dt><dd id="dxLL">--</dd><dt>SP / LP</dt><dd id="dxDist">--</dd><dt>Azymut</dt><dd id="dxBrg">--</dd><dt>Czas DX</dt><dd id="dxTime">--</dd><dt>Słońce</dt><dd id="dxSun">--</dd></dl>
+      <div class="cap2" id="dxWx" style="margin-top:4px"></div></div></section>
+  <section class="box" data-w="prop"><div class="bh"><span class="lbl">Propagacja DE→DX</span><span class="tag" id="mufNow">MUF --</span></div>
+    <div class="target" id="propTarget">--</div>
+    <svg class="chart hm" id="heat" viewBox="0 0 270 190" role="img" aria-label="Prognoza otwarcia pasm na ścieżce DE-DX"></svg>
+    <div class="hint">Model uproszczony (SFI, Kp, Słońce w punktach odbicia), nie VOACAP.</div></section>
+  <section class="box" data-w="beacons"><div class="bh"><span class="lbl">Beacony NCDXF</span><span class="tag" id="bcnT">--</span></div>
+    <div class="bb" id="beacons"></div></section>
+  <section class="box" data-w="aprsMini"><div class="bh"><span class="lbl">APRS w pobliżu</span><span class="tag" id="aprsMiniT">--</span></div>
+    <div class="bb minilist" id="aprsMini"></div></section>
+  <section class="box" data-w="sondeMini"><div class="bh"><span class="lbl">Radiosondy</span><span class="tag" id="sondeMiniT">--</span></div>
+    <div class="bb minilist" id="sondeMini"></div></section>
+  <section class="box" data-w="spotsMini"><div class="bh"><span class="lbl">Najnowsze spoty</span></div>
+    <div class="bb minilist" id="spotsMini"></div></section>
+  <section class="box" data-w="satsMini"><div class="bh"><span class="lbl">Przeloty satelitów</span></div>
+    <div class="bb minilist" id="satsMini"></div></section>
+  <section class="box" data-w="clocks"><div class="bh"><span class="lbl">Zegary świata</span></div>
+    <div class="bb minilist" id="clocks"></div></section>
+  <section class="box" data-w="pskMini"><div class="bh"><span class="lbl">PSK Reporter</span><span class="tag" id="pskMiniT">--</span></div>
+    <div class="bb" id="pskMini"></div></section>
+  <section class="box" data-w="habMini"><div class="bh"><span class="lbl">Balony amatorskie</span><span class="tag" id="habMiniT">--</span></div>
+    <div class="bb minilist" id="habMini"></div></section>
+  <section class="box" data-w="bands"><div class="bh"><span class="lbl">Aktywność pasm</span><span class="tag">spoty</span></div>
+    <div class="bb bandbars" id="bandAct"></div></section>
+</div>
+<div class="menu" id="menu" hidden role="menu"></div>
+
+<dialog id="dlg">
+  <form class="dlg" id="setForm" method="dialog">
+    <h3>Ustawienia stacji</h3>
+    <div class="fgrid">
+      <label>Znak wywoławczy<input id="sCall" required maxlength="12" autocomplete="off"></label>
+      <label>Lokator (Maidenhead)<input id="sGrid" maxlength="8" placeholder="np. KO02MF" autocomplete="off"></label>
+      <label>Szerokość (°N, ujemna = S)<input id="sLat" inputmode="decimal"></label>
+      <label>Długość (°E, ujemna = W)<input id="sLon" inputmode="decimal"></label>
+      <label>Widok mapy<select id="sProj">
+        <option value="eq">Płaska (świat)</option>
+        <option value="az">Azymutalna z DE (kierunki anten)</option>
+        <option value="ortho">Globus wokół DE</option>
+        <option value="robinson">Equal Earth</option>
+        <option value="local">Okolica (APRS i radiosondy)</option>
+      </select></label>
+      <label>Jednostki<select id="sUnits"><option value="km">km</option><option value="mi">mile</option></select></label>
+      <label>Format zegara<select id="sH24"><option value="1">24 h</option><option value="0">12 h</option></select></label>
+      <label>Wiek spotów<select id="sAge"><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+      <label>Zasięg APRS (km)<input id="sAprsR" inputmode="numeric"></label>
+      <label>Zasięg radiosond (km)<input id="sSondeR" inputmode="numeric"></label>
+      <label class="full">Adres mostka APRS (aprs-bridge.mjs)<input id="sBridge" placeholder="http://localhost:8073"></label>
+      <div class="full fsec">Alarmy na dolnym pasku</div>
+      <label class="full">Obserwowane znaki (alarm, gdy pojawi się spot; * = dowolne znaki)<input id="sWatch" placeholder="np. 3Y0J, VP8*, *KH0*" autocomplete="off"></label>
+      <label>Nowa stacja APRS bliżej niż (km, 0 = wył.)<input id="sAlAprs" inputmode="numeric"></label>
+      <label>Lądowanie sondy bliżej niż (km, 0 = wył.)<input id="sAlSonde" inputmode="numeric"></label>
+      <label>Przeloty satelitów od elewacji (°)<input id="sAlSat" inputmode="numeric"></label>
+      <label>Rozbłyski, burze, skale NOAA<select id="sAlSw"><option value="1">pokazuj</option><option value="0">nie pokazuj</option></select></label>
+      <label>Dźwięk alarmu<select id="sAlSound"><option value="0">wyłączony</option><option value="1">krótki sygnał</option></select></label>
+      <label style="justify-content:flex-end"><button type="button" id="sTest" class="testbtn">Pokaż przykładowy alarm</button></label>
+    </div>
+    <div class="err" id="sErr"></div>
+    <div class="dlgbtns">
+      <button type="button" id="sReset" style="background:var(--red);margin-right:auto" title="Przywraca domyślne okna i widok">Domyślny układ</button>
+      <button type="button" id="sCancel" style="background:var(--lav)">Anuluj</button>
+      <button type="submit" id="sSave" style="background:var(--o1)">Zapisz</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="welcome" aria-labelledby="wTitle">
+  <form class="dlg" id="wForm" method="dialog">
+    <h3 id="wTitle">Witaj w HamDeck</h3>
+    <p class="wtxt">Zegar stacji z mapą, spotami DX, APRS, radiosondami, satelitami i pogodą kosmiczną. Podaj swoją stację, a mapa, odległości, wschody słońca i lista APRS ustawią się względem Ciebie.</p>
+    <div class="fgrid">
+      <label>Znak wywoławczy (opcjonalnie)<input id="wCall" maxlength="10" autocomplete="off" placeholder="np. SP5ABC"></label>
+      <label>Lokator (Maidenhead)<input id="wGrid" maxlength="8" autocomplete="off" placeholder="np. KO02MF"></label>
+      <label class="full" style="flex-direction:row;align-items:center;gap:10px"><button type="button" class="testbtn" id="wLocate" style="border-color:var(--sky);color:var(--sky)">Ustal z mojej lokalizacji</button><span class="dim" id="wLocInfo" style="text-transform:none;font:500 11px var(--f-mono);letter-spacing:0">przeglądarka zapyta o zgodę</span></label>
+    </div>
+    <div class="err" id="wErr"></div>
+    <p class="wtxt dim">Znak i lokator zostają tylko w tej przeglądarce. Znak przyda się do PSK Reportera i alarmów, możesz go dodać później w <b>Ustaw</b>.</p>
+    <div class="dlgbtns">
+      <button type="button" id="wSkip" style="background:var(--lav);margin-right:auto">Tylko się rozejrzę</button>
+      <button type="submit" id="wStart" style="background:var(--o1)">Start</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+/* ======================= config ======================= */
+const DEFAULTS={call:"SP0CALL",lat:52.2297,lon:21.0122,units:"km",h24:true,proj:"eq",age:30,
+  layers:{grid:false,spots:true,paths:false,beacons:false,sats:true,aurora:false,aprs:true,sondes:true},
+  bands:[],modes:[],sources:[],sdo:"0193",sat:"ISS",tab:"spots",
+  aprsRange:100,sondeRange:300,bridge:"http://localhost:8073",aprsCats:[],
+  slots:{top:["sun","sfi","kp","bandcond","wx","moon"],left:["aprsMini","pskMini","prop",""]},
+  view:"spots",v:5,watch:"",alertAprsKm:15,alertSondeKm:30,alertSatEl:10,alertSound:false,alertSw:true};
+DEFAULTS.layers.muf=true;DEFAULTS.layers.night=true;DEFAULTS.layers.psk=true;DEFAULTS.layers.labels=true;DEFAULTS.layers.habs=true;
+// pane catalogue: id → [name, short description]
+const WIDGETS={de:["Stacja DE","znak, QTH, wschód/zachód"],clock:["Data / czas","UTC, czas lokalny, DOY"],sun:["Aktywność Słońca","obraz z SDO"],ssn:["SSN","liczba plam + wykres"],
+  sfi:["SFI","strumień 10.7 cm + wykres"],kp:["Planetarne Kp","wartość i 3 dni"],bandcond:["Warunki pasm","dzień / noc"],wx:["Pogoda","u Ciebie"],
+  moon:["Księżyc","faza, az/el, EME"],xray:["Promieniowanie X","klasa rozbłysków"],wind:["Wiatr słoneczny","prędkość, Bz/Bt"],
+  dx:["Cel DX","odległość, azymut, czas"],prop:["Propagacja DE→DX","24 h, pasma"],beacons:["Beacony NCDXF","kto nadaje teraz"],
+  aprsMini:["APRS w pobliżu","najbliższe stacje"],sondeMini:["Radiosondy","w zasięgu"],spotsMini:["Najnowsze spoty","10 ostatnich"],
+  satsMini:["Przeloty satelitów","najbliższe"],clocks:["Zegary świata","7 stref"],pskMini:["PSK Reporter","kto mnie słyszy"],habMini:["Balony amatorskie","SondeHub Amateur"],bands:["Aktywność pasm","spoty na pasmo"]};
+let CFG=load();
+function load(){try{const s=JSON.parse(localStorage.getItem("hamdeck")||"{}");
+  const c={...DEFAULTS,...s,layers:{...DEFAULTS.layers,...(s.layers||{})}};
+  if((s.v||1)<2){c.layers.beacons=false}
+  if((s.v||1)<3){c.slots=structuredClone(DEFAULTS.slots);c.view="spots";c.layers.muf=true;c.layers.night=true}
+  if((s.v||1)===3&&c.slots){const t=c.slots.top||[];c.slots.top=t.map(x=>x==="clock"?(t.includes("xray")?"wind":"xray"):x);c.slots.left=["aprsMini",...(c.slots.left||[])]}
+  if((s.v||1)===4&&s.slots){ // v5: 6 panes on top, layer toggles moved to the rail, new left slot
+    const t=(s.slots.top||[]),l=(s.slots.left||[]),extra=t.slice(6).filter(Boolean);
+    const nl=[l[0]||"",extra.shift()||"pskMini",l[1]||"",l[2]||""].map(x=>x||extra.shift()||"");
+    c.slots={top:t.slice(0,6),left:nl};
+  }
+  c.v=5; // v4: station box became a pane, clock moved to the header // v3: console layout
+  const seen=new Set(),clean=(a,n)=>{const out=(Array.isArray(a)?a:[]).slice(0,n).map(id=>WIDGETS[id]&&!seen.has(id)&&seen.add(id)?id:"");while(out.length<n)out.push("");return out};
+  const sl=c.slots||DEFAULTS.slots;c.slots={top:clean(sl.top,6),left:clean(sl.left,4)};
+  return c}catch(e){return structuredClone(DEFAULTS)}}
+function save(){try{localStorage.setItem("hamdeck",JSON.stringify(CFG))}catch(e){}}
+
+const BANDS=[
+ {b:"160m",lo:1800,hi:2000,f:1.85,c:"#8f6bff"},{b:"80m",lo:3500,hi:4000,f:3.6,c:"#c06bff"},
+ {b:"60m",lo:5250,hi:5450,f:5.35,c:"#ff6bd6"},{b:"40m",lo:7000,hi:7300,f:7.1,c:"#ff5d8f"},
+ {b:"30m",lo:10100,hi:10150,f:10.12,c:"#ff8c42"},{b:"20m",lo:14000,hi:14350,f:14.1,c:"#ffd23f"},
+ {b:"17m",lo:18068,hi:18168,f:18.1,c:"#c6f432"},{b:"15m",lo:21000,hi:21450,f:21.2,c:"#4ce08a"},
+ {b:"12m",lo:24890,hi:24990,f:24.94,c:"#3fd2c7"},{b:"10m",lo:28000,hi:29700,f:28.5,c:"#56cdf2"},
+ {b:"6m",lo:50000,hi:54000,f:50.2,c:"#7c9cff"},{b:"2m",lo:144000,hi:148000,f:144.3,c:"#e6e6e6"}];
+const bandOf=khz=>BANDS.find(x=>khz>=x.lo&&khz<=x.hi);
+const bandColor=b=>(BANDS.find(x=>x.b===b)||{c:"#9aa"}).c;
+
+/* ======================= math / astro ======================= */
+const R2D=180/Math.PI,D2R=Math.PI/180,RE=6371;
+const sin=x=>Math.sin(x*D2R),cos=x=>Math.cos(x*D2R),tan=x=>Math.tan(x*D2R);
+const norm360=x=>((x%360)+360)%360, norm180=x=>{x=norm360(x);return x>180?x-360:x};
+const jd=d=>d.getTime()/86400000+2440587.5;
+function gmst(d){return norm360(280.46061837+360.98564736629*(jd(d)-2451545))}
+function sunPos(d){
+  const n=jd(d)-2451545,L=norm360(280.460+0.9856474*n),g=norm360(357.528+0.9856003*n);
+  const lam=L+1.915*sin(g)+0.020*sin(2*g),eps=23.439-0.0000004*n;
+  const ra=norm360(Math.atan2(cos(eps)*sin(lam),cos(lam))*R2D),dec=Math.asin(sin(eps)*sin(lam))*R2D;
+  return {ra,dec,lam,lat:dec,lon:norm180(ra-gmst(d))};
+}
+function moonPos(d){
+  const T=(jd(d)-2451545)/36525;
+  const lam=218.32+481267.881*T+6.29*sin(135.0+477198.87*T)-1.27*sin(259.3-413335.36*T)+0.66*sin(235.7+890534.22*T)+0.21*sin(269.9+954397.74*T)-0.19*sin(357.5+35999.05*T)-0.11*sin(186.5+966404.03*T);
+  const bet=5.13*sin(93.3+483202.02*T)+0.28*sin(228.2+960400.89*T)-0.28*sin(318.3+6003.15*T)-0.17*sin(217.6-407332.21*T);
+  const par=0.9508+0.0518*cos(135.0+477198.87*T)+0.0095*cos(259.3-413335.36*T)+0.0078*cos(235.7+890534.22*T)+0.0028*cos(269.9+954397.74*T);
+  const l=cos(bet)*cos(lam),m=0.9175*cos(bet)*sin(lam)-0.3978*sin(bet),n=0.3978*cos(bet)*sin(lam)+0.9175*sin(bet);
+  const ra=norm360(Math.atan2(m,l)*R2D),dec=Math.asin(n)*R2D;
+  return {ra,dec,lam:norm360(lam),dist:6378.14/sin(par),lat:dec,lon:norm180(ra-gmst(d))};
+}
+function altAz(ra,dec,lat,lon,d){
+  const H=norm360(gmst(d)+lon-ra);
+  const alt=Math.asin(sin(lat)*sin(dec)+cos(lat)*cos(dec)*cos(H))*R2D;
+  const az=norm360(Math.atan2(-cos(dec)*sin(H),sin(dec)*cos(lat)-cos(dec)*sin(lat)*cos(H))*R2D);
+  return {alt,az};
+}
+const sunAlt=(lat,lon,d)=>{const s=sunPos(d);return altAz(s.ra,s.dec,lat,lon,d).alt};
+const moonAlt=(lat,lon,d)=>{const m=moonPos(d);return altAz(m.ra,m.dec,lat,lon,d).alt};
+// rise/set within [t0, t0+24h] by stepping, refined by bisection
+function riseSet(fn,lat,lon,t0,h0){
+  let rise=null,set=null,step=5*60e3,prev=fn(lat,lon,new Date(t0))-h0;
+  for(let t=t0+step;t<=t0+864e5;t+=step){
+    const v=fn(lat,lon,new Date(t))-h0;
+    if((prev<0)!==(v<0)){
+      let a=t-step,b=t;for(let i=0;i<12;i++){const m=(a+b)/2;((fn(lat,lon,new Date(m))-h0<0)===(prev<0))?a=m:b=m}
+      if(prev<0&&!rise)rise=new Date(b);else if(prev>=0&&!set)set=new Date(b);
+    }
+    prev=v;
+  }
+  return {rise,set};
+}
+function moonPhase(d){
+  const s=sunPos(d),m=moonPos(d);
+  const el=Math.acos(cos(m.dec)*cos(s.dec)*cos(m.ra-s.ra)+sin(m.dec)*sin(s.dec))*R2D;
+  const illum=(1-cos(el))/2,waxing=norm360(m.lam-s.lam)<180,age=norm360(m.lam-s.lam)/360*29.53;
+  let name;const a=norm360(m.lam-s.lam);
+  if(a<12||a>348)name="nów";else if(a<78)name="przybywa (sierp)";else if(a<102)name="I kwadra";else if(a<168)name="przybywa (garb)";
+  else if(a<192)name="pełnia";else if(a<258)name="ubywa (garb)";else if(a<282)name="III kwadra";else name="ubywa (sierp)";
+  return {illum,waxing,age,name,elong:a};
+}
+function dist(lat1,lon1,lat2,lon2){
+  const a=sin((lat2-lat1)/2)**2+cos(lat1)*cos(lat2)*sin((lon2-lon1)/2)**2;
+  return 2*RE*Math.asin(Math.min(1,Math.sqrt(a)));
+}
+function bearing(lat1,lon1,lat2,lon2){
+  return norm360(Math.atan2(sin(lon2-lon1)*cos(lat2),cos(lat1)*sin(lat2)-sin(lat1)*cos(lat2)*cos(lon2-lon1))*R2D);
+}
+function toGrid(lat,lon,len=6){
+  let x=lon+180,y=lat+90;const A="ABCDEFGHIJKLMNOPQR";
+  let g=A[Math.floor(x/20)]+A[Math.floor(y/10)];x%=20;y%=10;
+  g+=Math.floor(x/2)+""+Math.floor(y);x%=2;y%=1;
+  if(len>=6)g+="abcdefghijklmnopqrstuvwx"[Math.floor(x*12)]+"abcdefghijklmnopqrstuvwx"[Math.floor(y*24)];
+  return g.slice(0,2).toUpperCase()+g.slice(2);
+}
+function fromGrid(g){
+  g=g.trim().toUpperCase();if(!/^[A-R]{2}(\d\d([A-X]{2}(\d\d)?)?)?$/.test(g))return null;
+  let lon=(g.charCodeAt(0)-65)*20-180,lat=(g.charCodeAt(1)-65)*10-90,w=20,h=10;
+  if(g.length>=4){lon+=+g[2]*2;lat+=+g[3];w=2;h=1}
+  if(g.length>=6){lon+=(g.charCodeAt(4)-65)*(2/24);lat+=(g.charCodeAt(5)-65)*(1/24);w=2/24;h=1/24}
+  if(g.length>=8){lon+=+g[6]*(2/240);lat+=+g[7]*(1/240);w=2/240;h=1/240}
+  return {lat:lat+h/2,lon:lon+w/2};
+}
+const fmtLL=(lat,lon)=>`${Math.abs(lat).toFixed(2)}°${lat>=0?"N":"S"} ${Math.abs(lon).toFixed(2)}°${lon>=0?"E":"W"}`;
+const fmtD=km=>CFG.units==="mi"?`${Math.round(km*0.621371).toLocaleString("pl")} mi`:`${Math.round(km).toLocaleString("pl")} km`;
+const pad=n=>String(n).padStart(2,"0");
+function hm(d,offMin=null){ if(!d)return "—";
+  const t=offMin===null?d:new Date(d.getTime()+offMin*60e3);
+  let h=offMin===null?t.getHours():t.getUTCHours(),m=offMin===null?t.getMinutes():t.getUTCMinutes();
+  if(!CFG.h24){const ap=h<12?"a":"p";h=h%12||12;return `${h}:${pad(m)}${ap}`}return `${pad(h)}:${pad(m)}`}
+const hmU=d=>d?`${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`:"—";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+/* ======================= state ======================= */
+const S={spots:[],sw:{},kp:[],xray:[],dx:null,sats:[],satPos:{},passes:{},world:null,aurora:null,
+  status:{},deWx:null,dxWx:null,hoverSpot:null,selSpotId:null,tabInfo:{},
+  aprs:new Map(),aprsSince:0,aprsState:"init",aprsSel:null,
+  sondes:[],sondePred:{},sondeTrack:null,sondeSel:null};
+function setStatus(k,v){S.status[k]=v;renderStatus()}
+function renderStatus(){
+  const names={spots:"Spoty",sw:"NOAA",xray:"GOES",wx:"Pogoda",tle:"TLE",map:"Mapa",aurora:"Zorza",aprs:"APRS",sondes:"Sondy",muf:"MUF",psk:"PSK",habs:"Balony"};
+  document.getElementById("status").innerHTML=Object.entries(S.status).map(([k,v])=>`<span class="${v.s}" title="${esc(v.msg||"")}"><i></i>${names[k]||k} ${v.t?hmU(v.t):""}</span>`).join("");
+}
+async function getJSON(url,key){
+  setStatus(key,{s:"load"});
+  try{const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();setStatus(key,{s:"ok",t:new Date()});return j}
+  catch(e){setStatus(key,{s:"err",msg:e.message});throw e}
+}
+
+/* ======================= clock & header ======================= */
+const SINK=document.createElement("div"); // stands in for elements a layout leaves out
+const $=id=>document.getElementById(id)||SINK;
+function tickClock(){
+  const now=new Date();
+  $("utc").innerHTML=`${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}<small>UTC</small>`;
+  const lh=now.getHours();
+  $("local").textContent=CFG.h24?`${pad(lh)}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`:`${lh%12||12}:${pad(now.getMinutes())}:${pad(now.getSeconds())} ${lh<12?"AM":"PM"}`;
+  $("date").textContent=now.toLocaleDateString("pl-PL",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+  const doy=Math.floor((Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate())-Date.UTC(now.getUTCFullYear(),0,0))/864e5);
+  $("mjd").textContent=`DOY ${doy}`;$("mjd").title=`MJD ${(jd(now)-2400000.5).toFixed(4)}`;
+  $("hUtc").innerHTML=`${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}<small>UTC</small>`;
+  $("hDate").textContent=now.toLocaleDateString("pl-PL",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
+  if(now.getUTCSeconds()%10===0||!tickClock.done){updateAstro();tickClock.done=true}
+  if(isShown("beacons")||CFG.layers.beacons)renderBeacons(now);
+  if(now.getUTCSeconds()===0||!tickClock.c){renderClocks();tickClock.c=true}
+}
+function updateAstro(){
+  const now=new Date(),{lat,lon}=CFG,s=sunPos(now),sa=altAz(s.ra,s.dec,lat,lon,now);
+  $("hSunEl").textContent=`${sa.alt.toFixed(1)}° · az ${sa.az.toFixed(0)}°`;
+  const t0=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  const rs=riseSet(sunAlt,lat,lon,t0,-0.833);
+  $("hSun").textContent=`↑${hmU(rs.rise)} ↓${hmU(rs.set)} UTC`;
+  $("deRise").textContent=rs.rise?`${hmU(rs.rise)} UTC · ${hm(rs.rise)} lok.`:(sa.alt>0?"dzień polarny":"noc polarna");
+  $("deSet").textContent=rs.set?`${hmU(rs.set)} UTC · ${hm(rs.set)} lok.`:"—";
+  $("deDay").textContent=(rs.rise&&rs.set)?(()=>{let m=(rs.set-rs.rise)/6e4;if(m<0)m+=1440;return `${Math.floor(m/60)} h ${pad(Math.round(m%60))} min`})():"—";
+  // moon
+  const m=moonPos(now),ma=altAz(m.ra,m.dec,lat,lon,now),ph=moonPhase(now);
+  $("mPhase").textContent=ph.name;$("mIllum").textContent=`${Math.round(ph.illum*100)}% · ${ph.age.toFixed(1)} d`;
+  $("mAzEl").textContent=`AZ ${ma.az.toFixed(0)}° EL ${ma.alt.toFixed(0)}°`;$("mAzEl").style.color=ma.alt>0?"var(--good)":"";
+  $("mDist").textContent=fmtD(m.dist);
+  const mr=riseSet(moonAlt,lat,lon,t0,0.125);$("mRS").textContent=`↑${hmU(mr.rise)} ↓${hmU(mr.set)}`;$("mRS").title="Wschód i zachód Księżyca, UTC";
+  $("moonLbl").textContent=`Księżyc ${Math.round(ph.illum*100)}%`;
+  drawMoon(ph);
+  renderDX();
+}
+function drawMoon(ph){
+  const cv=$("moonCv");if(!cv.getContext)return;const c=cv.getContext("2d"),r=66,cx=72,cy=72;c.clearRect(0,0,144,144);
+  c.fillStyle="#1c1712";c.beginPath();c.arc(cx,cy,r,0,7);c.fill();
+  // lit part: terminator is ellipse with x-radius r*cos(elong)
+  const k=Math.cos(ph.elong*D2R);c.fillStyle="#efe6c8";c.beginPath();
+  const right=ph.waxing; // northern-hemisphere view
+  c.arc(cx,cy,r,-Math.PI/2,Math.PI/2,!right);
+  c.ellipse(cx,cy,Math.abs(k)*r,r,0,Math.PI/2,-Math.PI/2,(k>0)===right?!right:right);
+  c.fill();
+  c.strokeStyle="#5a3e1e";c.lineWidth=2;c.beginPath();c.arc(cx,cy,r,0,7);c.stroke();
+}
+
+/* ======================= DE / DX panels ======================= */
+function renderDE(){
+  const g=toGrid(CFG.lat,CFG.lon,6);
+  $("hCall").textContent=CFG.call;$("deCall").textContent=CFG.call;$("deGrid").textContent=g;
+  $("hGrid").textContent=g.slice(0,4).toUpperCase()+g.slice(4);$("hGrid").title=`Lokator · ${fmtLL(CFG.lat,CFG.lon)}`;$("deLL").textContent=fmtLL(CFG.lat,CFG.lon);
+  document.title=`${CFG.call} · HamDeck`;
+}
+function setDX(lat,lon,label,src){
+  S.dx={lat,lon,label:label||toGrid(lat,lon,6),src:src||"mapa"};S.dxWx=null;
+  renderDX();drawHeat();drawMap();loadWx("dx");
+}
+function renderDX(){
+  const d=S.dx;if(!d)return;
+  const km=dist(CFG.lat,CFG.lon,d.lat,d.lon),b=bearing(CFG.lat,CFG.lon,d.lat,d.lon);
+  $("dxCall").textContent=d.label;$("dxGrid").textContent=toGrid(d.lat,d.lon,6);$("dxSrc").textContent=d.src;
+  $("dxLL").textContent=fmtLL(d.lat,d.lon);
+  $("dxDist").textContent=`${fmtD(km)} / ${fmtD(40030-km)}`;
+  $("dxBrg").textContent=`${b.toFixed(0)}° / ${norm360(b+180).toFixed(0)}°`;
+  const now=new Date(),off=S.dxWx?S.dxWx.utc_offset_seconds/60:Math.round(d.lon/15)*60;
+  $("dxTime").textContent=`${hm(now,off)} (UTC${off>=0?"+":"−"}${Math.abs(off/60)})${S.dxWx?"":" ≈"}`;
+  const t0=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()),rs=riseSet(sunAlt,d.lat,d.lon,t0,-0.833);
+  $("dxSun").textContent=`↑${hmU(rs.rise)} ↓${hmU(rs.set)} UTC`;
+}
+
+/* ======================= weather ======================= */
+const WMO={0:"bezchmurnie",1:"przeważnie pogodnie",2:"częściowe zachmurzenie",3:"pochmurno",45:"mgła",48:"szadź/mgła",51:"lekka mżawka",53:"mżawka",55:"gęsta mżawka",56:"marznąca mżawka",57:"marznąca mżawka",61:"słaby deszcz",63:"deszcz",65:"ulewa",66:"marznący deszcz",67:"marznący deszcz",71:"słaby śnieg",73:"śnieg",75:"intensywny śnieg",77:"ziarna śniegu",80:"przelotny deszcz",81:"przelotne opady",82:"gwałtowne opady",85:"przelotny śnieg",86:"śnieżyca",95:"burza",96:"burza z gradem",99:"silna burza z gradem"};
+const compass=a=>["N","NE","E","SE","S","SW","W","NW"][Math.round(a/45)%8];
+async function loadWx(which){
+  const p=which==="de"?CFG:S.dx;if(!p)return;
+  const url=`https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lon.toFixed(3)}&current=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,wind_direction_10m,weather_code,is_day&timezone=auto`;
+  try{
+    const j=await getJSON(url,"wx");const c=j.current;
+    if(which==="de")S.deWx=j;else S.dxWx=j;
+    if(which==="de"){
+      $("wxT").textContent=`${Math.round(c.temperature_2m)}°C`;$("wxD").textContent=WMO[c.weather_code]||"—";
+      $("wxD2").textContent=`${c.relative_humidity_2m}% RH · ${Math.round(c.pressure_msl)} hPa · ${Math.round(c.wind_speed_10m)} km/h ${compass(c.wind_direction_10m)}`;
+      $("deTz").textContent=$("wxTz").textContent=j.timezone_abbreviation||"";updateTicker();
+    }else{$("dxWx").textContent=`${Math.round(c.temperature_2m)}°C · ${WMO[c.weather_code]||""} · ${Math.round(c.wind_speed_10m)} km/h`;renderDX();renderClocks()}
+  }catch(e){}
+}
+
+/* ======================= space weather ======================= */
+const kpLevel=k=>k>=7?3:k>=5?2:k>=4?1:0;
+function tile(id,val,cls,small){const t=$(id);t.querySelector("b").textContent=val;t.className="tile "+(cls||"");if(small)t.querySelector("small").textContent=small}
+async function loadSpaceWx(){
+  const base="https://services.swpc.noaa.gov/";
+  const [flux,ssn,kp,kp1m,wind,mag,scales]=await Promise.allSettled([
+    getJSON(base+"json/f107_cm_flux.json","sw"),getJSON(base+"json/solar-cycle/swpc_observed_ssn.json","sw"),
+    getJSON(base+"products/noaa-planetary-k-index-forecast.json","sw"),getJSON(base+"json/planetary_k_index_1m.json","sw"),
+    getJSON(base+"products/summary/solar-wind-speed.json","sw"),getJSON(base+"products/summary/solar-wind-mag-field.json","sw"),
+    getJSON(base+"products/noaa-scales.json","sw")]);
+  const sw=S.sw;
+  if(flux.value){const f=flux.value.find(x=>x.frequency===2800&&x.flux)||flux.value[0];sw.sfi=Math.round(f.flux);tile("tSfi",sw.sfi,sw.sfi>=150?"good":sw.sfi>=100?"":"warn");
+    // one value per day for the sparkline
+    const byDay=new Map();flux.value.filter(x=>x.frequency===2800&&x.flux).forEach(x=>{const d=x.time_tag.slice(0,10);if(!byDay.has(d))byDay.set(d,+x.flux)});
+    S.sfiHist=[...byDay.entries()].sort((a,b)=>a[0]<b[0]?-1:1).map(x=>x[1]).slice(-60)}
+  if(ssn.value){const l=ssn.value[ssn.value.length-1];sw.ssn=l.swpc_ssn;tile("tSsn",sw.ssn,sw.ssn>=100?"good":"");S.ssnHist=ssn.value.slice(-60).map(x=>x.swpc_ssn)}
+  if(kp.value){
+    S.kp=kp.value.map(x=>({t:new Date(x.time_tag+"Z"),kp:+x.kp,obs:x.observed}));
+    const obs=S.kp.filter(x=>x.obs==="observed");
+    // A index from last 8 observed 3h Kp values
+    const ap=k=>[0,2,3,4,5,6,7,9,12,15,18,22,27,32,39,48,56,67,80,94,111,132,154,179,207,236,300,400][Math.round(k*3)]||0;
+    sw.a=Math.round(obs.slice(-8).reduce((s,x)=>s+ap(x.kp),0)/Math.max(1,Math.min(8,obs.length)));
+    tile("tA",sw.a,sw.a>=30?"bad":sw.a>=16?"warn":"good");
+    drawKp();
+  }
+  if(kp1m.value){const l=kp1m.value[kp1m.value.length-1];sw.kp=l.estimated_kp;tile("tKp",sw.kp.toFixed(1),["good","warn","bad","bad"][kpLevel(sw.kp)])}
+  else if(S.kp.length){const o=S.kp.filter(x=>x.obs==="observed");sw.kp=o[o.length-1].kp;tile("tKp",sw.kp.toFixed(1))}
+  if(wind.value){sw.wind=wind.value[0].proton_speed;tile("tWind",sw.wind,sw.wind>=600?"bad":sw.wind>=500?"warn":"good")}
+  if(mag.value){const m=mag.value[0];sw.bz=m.bz_gsm;sw.bt=m.bt;tile("tBz",`${m.bz_gsm>0?"+":""}${m.bz_gsm}/${m.bt}`,m.bz_gsm<=-10?"bad":m.bz_gsm<=-5?"warn":"good")}
+  if(scales.value){const c=scales.value["0"];for(const k of["R","S","G"]){const v=+(c[k].Scale||0);const el=$("sc"+k);el.textContent=k+v;el.className=v>=4?"lv3":v>=3?"lv2":v>=1?"lv1":"lv0"}}
+  if(scales.value){const c=scales.value["0"],prev=S.scaleVals;S.scaleVals={};
+    ["R","S","G"].forEach(k=>{const v=+(c[k].Scale||0);S.scaleVals[k]=v;if(CFG.alertSw&&prev&&v>=1&&v>prev[k])alertPush(`scale:${k}${v}:${c.DateStamp}`,`NOAA ${k}${v}: ${scaleTxt[k]}`,()=>setView("solar"))});
+    S.scales=["R","S","G"].map(k=>k+S.scaleVals[k]).join(" ")}
+  if(CFG.alertSw&&S.prevKp!=null&&S.prevKp<5&&sw.kp>=5)alertPush(`kp:${Math.floor(Date.now()/108e5)}`,`Burza geomagnetyczna: Kp ${sw.kp.toFixed(1)} · gorsze warunki na KF, możliwa zorza`,()=>setView("solar"));
+  if(sw.kp!=null)S.prevKp=sw.kp;
+  $("swUpd").textContent=hmU(new Date())+" UTC";
+  drawHeat();renderSwPanes();renderBandCond();updateTicker();
+}
+/* compact space-weather panes */
+function spark(id,vals,{color="#ffb070",fill=true,log=false,min=null,max=null}={}){
+  const svg=d3.select("#"+id);if(svg.empty())return;svg.selectAll("*").remove();if(!vals||vals.length<2)return;
+  const v=log?vals.map(x=>Math.log10(Math.max(x,1e-9))):vals,lo=min??d3.min(v),hi=max??d3.max(v),sp=(hi-lo)||1;
+  const pts=v.map((y,i)=>[i/(v.length-1)*100,44-((y-lo)/sp)*40]);
+  const line="M"+pts.map(p=>p.map(n=>n.toFixed(1)).join(",")).join("L");
+  if(fill)svg.append("path").attr("d",line+"L100,46L0,46Z").attr("fill",color).attr("opacity",.18);
+  svg.append("path").attr("d",line).attr("fill","none").attr("stroke",color).attr("stroke-width",1.4).attr("vector-effect","non-scaling-stroke");
+}
+function renderSwPanes(){
+  const sw=S.sw;
+  if(sw.ssn!=null){$("pSsn").textContent=sw.ssn;spark("ssnSpark",S.ssnHist)}
+  if(sw.sfi!=null){$("pSfi").textContent=sw.sfi;spark("sfiSpark",S.sfiHist)}
+  if(sw.kp!=null){const k=$("pKp");k.textContent=sw.kp.toFixed(1);k.style.color=["var(--txt)","var(--warn)","#ff9f43","var(--bad)"][kpLevel(sw.kp)];
+    $("pKpNote").textContent=`A ${sw.a??"--"} · 3 dni · NOAA`;
+    const svg=d3.select("#kpSpark");svg.selectAll("*").remove();const d=S.kp.filter(x=>x.t>Date.now()-3*864e5&&x.obs!=="predicted"),n=d.length;
+    d.forEach((x,i)=>svg.append("rect").attr("x",i/n*100+.4).attr("width",100/n-.8).attr("y",46-x.kp/9*44).attr("height",Math.max(.8,x.kp/9*44))
+      .attr("fill",x.kp>=5?"#ff9f43":x.kp>=4?"#ffd04a":"#ffb070"))}
+  if(sw.wind!=null){$("pWind").textContent=Math.round(sw.wind);$("pBz").textContent=`${sw.bz>0?"+":""}${sw.bz} nT`;$("pBt").textContent=`${sw.bt} nT`;
+    $("pBz").style.color=sw.bz<=-10?"var(--bad)":sw.bz<=-5?"var(--warn)":""}
+  if(S.xray.length){const l=S.xray[S.xray.length-1].f,c=xClass(l);$("pX").textContent=c;$("pX").style.color=c[0]==="X"?"var(--bad)":c[0]==="M"?"#ff9f43":"";
+    spark("xSpark",S.xray.filter((_,i)=>i%3===0).map(x=>x.f),{log:true,min:-8,max:-3})}
+  $("hdrSw").textContent=`SFI ${sw.sfi??"--"} · SSN ${sw.ssn??"--"} · Kp ${sw.kp!=null?sw.kp.toFixed(1):"--"} · A ${sw.a??"--"} · ${S.scales||"R- S- G-"}`;
+}
+/* band conditions like the classic day/night table, estimated for a ~2500 km path from DE */
+function renderBandCond(){
+  const groups=[["80-40m",[3.6,5.35,7.1]],["30-20m",[10.12,14.1]],["17-15m",[18.1,21.2]],["12-10m",[24.94,28.5]]];
+  const now=new Date(),t0=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  // local solar noon / midnight at DE
+  const noon=new Date(t0+(12-CFG.lon/15)*36e5),night=new Date(t0+(24-CFG.lon/15)*36e5);
+  const q=t=>groups.map(([n,fs])=>{let best=0;for(const az of[0,90,180,270]){const p=destPoint(CFG.lat,CFG.lon,az,2500),pr=pathPredict(CFG.lat,CFG.lon,p[0],p[1],t);
+    for(const f of fs)best=Math.max(best,bandScore(f,pr))}return best});
+  const d=q(noon),nn=q(night),lab=s=>s>=0.75?[2,"Dobre"]:s>=0.45?[1,"Średnie"]:[0,"Słabe"];
+  $("bcBody").innerHTML=groups.map(([n],i)=>{const a=lab(d[i]),b=lab(nn[i]);return `<tr><td>${n}</td><td class="q${a[0]}">${a[1]}</td><td class="q${b[0]}">${b[1]}</td></tr>`}).join("");
+}
+function destPoint(lat,lon,brg,km){const d=km/RE,b=brg*D2R,l1=lat*D2R,o1=lon*D2R;
+  const l2=Math.asin(Math.sin(l1)*Math.cos(d)+Math.cos(l1)*Math.sin(d)*Math.cos(b));
+  const o2=o1+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(l1),Math.cos(d)-Math.sin(l1)*Math.sin(l2));return [l2*R2D,norm180(o2*R2D)]}
+function drawKp(){
+  const svg=d3.select("#kpChart");svg.selectAll("*").remove();
+  const now=Date.now(),data=S.kp.filter(x=>x.t>now-3*864e5);if(!data.length)return;
+  const W=296,H=110,m={l:18,r:4,t:6,b:16};
+  const x=d3.scaleBand().domain(data.map((_,i)=>i)).range([m.l,W-m.r]).padding(.18),y=d3.scaleLinear().domain([0,9]).range([H-m.b,m.t]);
+  [3,5,7].forEach(v=>svg.append("line").attr("x1",m.l).attr("x2",W-m.r).attr("y1",y(v)).attr("y2",y(v)).attr("stroke","#3a2814").attr("stroke-dasharray",v===5?"3 3":null));
+  [0,3,5,7,9].forEach(v=>svg.append("text").attr("x",m.l-4).attr("y",y(v)+3).attr("text-anchor","end").attr("font-size",8.5).attr("fill","#b8915f").text(v));
+  const col=k=>k>=7?"#ff6363":k>=5?"#ff9f43":k>=4?"#f2c94c":"#5bd18b";
+  svg.selectAll("rect").data(data).join("rect").attr("x",(_,i)=>x(i)).attr("width",x.bandwidth()).attr("y",d=>y(Math.max(.15,d.kp))).attr("height",d=>y(0)-y(Math.max(.15,d.kp)))
+    .attr("fill",d=>col(d.kp)).attr("opacity",d=>d.obs==="observed"?.95:d.obs==="estimated"?.7:.35).attr("rx",1).append("title").text(d=>`${d.t.toISOString().slice(5,16).replace("T"," ")} UTC · Kp ${d.kp.toFixed(2)} (${d.obs})`);
+  // day separators
+  data.forEach((d,i)=>{if(d.t.getUTCHours()===0){svg.append("line").attr("x1",x(i)-1).attr("x2",x(i)-1).attr("y1",m.t).attr("y2",H-m.b).attr("stroke","#5a3e1e");
+    svg.append("text").attr("x",x(i)+1).attr("y",H-4).attr("font-size",8.5).attr("fill","#b8915f").text(`${pad(d.t.getUTCDate())}.${pad(d.t.getUTCMonth()+1)}`)}});
+  const ni=data.findIndex(d=>d.t>now)-1;if(ni>=0)svg.append("line").attr("x1",x(ni)+x.bandwidth()/2).attr("x2",x(ni)+x.bandwidth()/2).attr("y1",m.t).attr("y2",H-m.b).attr("stroke","#ffcc66").attr("stroke-width",1);
+}
+async function loadXray(){
+  try{
+    const j=await getJSON("https://services.swpc.noaa.gov/json/goes/primary/xrays-6-hour.json","xray");
+    const prevF=S.xray.length?S.xray[S.xray.length-1].f:null;
+    S.xray=j.filter(x=>x.energy==="0.1-0.8nm"&&x.flux>0).map(x=>({t:new Date(x.time_tag),f:x.flux}));drawX();drawHeat();renderSwPanes();
+    const f=S.xray.length?S.xray[S.xray.length-1].f:0;
+    if(CFG.alertSw&&prevF!=null&&prevF<1e-5&&f>=1e-5)alertPush(`flare:${Math.floor(Date.now()/36e5)}`,`Rozbłysk ${xClass(f)} · możliwe zaniki KF po dziennej stronie Ziemi`,()=>setView("solar"));
+  }catch(e){}
+}
+const xClass=f=>{const c=f>=1e-4?["X",1e-4]:f>=1e-5?["M",1e-5]:f>=1e-6?["C",1e-6]:f>=1e-7?["B",1e-7]:["A",1e-8];return c[0]+(f/c[1]).toFixed(1)};
+function drawX(){
+  const svg=d3.select("#xChart");svg.selectAll("*").remove();const d=S.xray;if(!d.length)return;
+  const W=296,H=110,m={l:18,r:4,t:6,b:16};
+  const x=d3.scaleTime().domain(d3.extent(d,v=>v.t)).range([m.l,W-m.r]),y=d3.scaleLog().domain([1e-8,1e-3]).range([H-m.b,m.t]).clamp(true);
+  ["A","B","C","M","X"].forEach((c,i)=>{const v=1e-8*10**i;
+    svg.append("rect").attr("x",m.l).attr("width",W-m.l-m.r).attr("y",y(v*10)).attr("height",y(v)-y(v*10)).attr("fill",i%2?"#070502":"#120c05");
+    svg.append("text").attr("x",m.l-5).attr("y",(y(v)+y(v*10))/2+3).attr("text-anchor","end").attr("font-size",9).attr("fill",i>=3?"#ff9f43":"#b8915f").text(c)});
+  const area=d3.area().x(v=>x(v.t)).y0(H-m.b).y1(v=>y(v.f)),line=d3.line().x(v=>x(v.t)).y(v=>y(v.f));
+  svg.append("path").attr("d",area(d)).attr("fill","rgba(255,176,112,.18)");
+  svg.append("path").attr("d",line(d)).attr("fill","none").attr("stroke","#ffcc66").attr("stroke-width",1.4);
+  const l=d[d.length-1];svg.append("circle").attr("cx",x(l.t)).attr("cy",y(l.f)).attr("r",3).attr("fill","#ffcc66");
+  x.ticks(4).forEach(t=>svg.append("text").attr("x",x(t)).attr("y",H-4).attr("font-size",8.5).attr("text-anchor","middle").attr("fill","#b8915f").text(hmU(t)));
+  const cls=xClass(l.f);$("xClass").textContent=`teraz ${cls} · max 6h ${xClass(d3.max(d,v=>v.f))}`;
+  $("xClass").style.color=cls[0]==="X"?"var(--bad)":cls[0]==="M"?"#ff9f43":"";
+}
+
+/* ======================= simplified propagation model ======================= */
+function foF2(lat,lon,d,ssn,kp){
+  const s=sunPos(d),z=altAz(s.ra,s.dec,lat,lon,d).alt; // solar elevation at control point
+  const c=Math.max(0,Math.min(1,(Math.sin(z*D2R)+0.12)/1.12));
+  const day=5.0+0.055*ssn,night=2.4+0.016*ssn;
+  let f=night+(day-night)*Math.pow(c,0.45);
+  const al=Math.abs(lat);if(al>55)f*=1-0.35*Math.min(1,(al-55)/30)*(0.5+kp/9);
+  f*=1-0.04*Math.max(0,kp-3);
+  return {f,c};
+}
+function pathPredict(la1,lo1,la2,lo2,d){
+  const sw=S.sw,ssn=sw.ssn??(sw.sfi?Math.max(0,(sw.sfi-63)/0.73):80),kp=sw.kp??2,sfi=sw.sfi??120;
+  const D=Math.max(50,dist(la1,lo1,la2,lo2)),hops=Math.max(1,Math.ceil(D/3500)),hop=D/hops;
+  const interp=d3.geoInterpolate([lo1,la1],[lo2,la2]);
+  let fmin=99,cmax=0;
+  for(let k=0;k<hops;k++){const p=interp((k+0.5)/hops),r=foF2(p[1],p[0],d,ssn,kp);fmin=Math.min(fmin,r.f);cmax=Math.max(cmax,r.c)}
+  const M=Math.min(3.7,Math.sqrt(1+(hop/(2*320))**2));
+  const muf=fmin*M;
+  let xr=0;if(S.xray.length){const f=S.xray[S.xray.length-1].f;if(f>1e-5)xr=Math.log10(f/1e-5)+1}
+  const luf=(1.5+5.5*Math.pow(cmax,0.8)*(0.8+sfi/350)*(1+xr))*Math.pow(Math.min(1,D/3000),0.3)*Math.sqrt(hops);
+  return {muf,luf,hops};
+}
+function bandScore(f,p){
+  if(f>p.muf)return Math.max(0,1-(f-p.muf)/(0.12*p.muf))*0.35;
+  if(f<p.luf)return Math.max(0,1-(p.luf-f)/(0.4*p.luf))*0.35;
+  const top=f/p.muf, bot=p.luf/f;let s=1;
+  if(top>0.85)s=1-(top-0.85)/0.15*0.5; if(bot>0.7)s=Math.min(s,1-(bot-0.7)/0.3*0.5);
+  return Math.max(0.35,s);
+}
+const PB=BANDS.filter(b=>["80m","60m","40m","30m","20m","17m","15m","12m","10m","6m"].includes(b.b));
+function drawHeat(){
+  const svg=d3.select("#heat");svg.selectAll("*").remove();
+  const to=S.dx||{lat:CFG.lat+12,lon:CFG.lon+60}; // default demo path until DX chosen
+  const W=270,H=190,m={l:30,t:4,r:2,b:18},cols=24,cw=(W-m.l-m.r)/cols,rh=(H-m.t-m.b)/PB.length;
+  const now=new Date(),h0=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate(),now.getUTCHours());
+  const col=d3.scaleSequential(t=>d3.interpolateRgbBasis(["#120c05","#4a2c10","#a8641e","#ff9933","#ffe2a8"])(t)).domain([0,1]);
+  for(let i=0;i<cols;i++){
+    const t=new Date(h0+i*36e5+18e5),p=pathPredict(CFG.lat,CFG.lon,to.lat,to.lon,t);
+    PB.slice().reverse().forEach((b,j)=>{const s=bandScore(b.f,p);
+      svg.append("rect").attr("x",m.l+i*cw+.5).attr("y",m.t+j*rh+.5).attr("width",cw-1).attr("height",rh-1).attr("rx",1.5).attr("fill",col(s))
+        .append("title").text(`${b.b} · ${hmU(t)} UTC · ${Math.round(s*100)}% (MUF ${p.muf.toFixed(1)} MHz, LUF ${p.luf.toFixed(1)})`)});
+    if(i%3===0)svg.append("text").attr("x",m.l+i*cw+cw/2).attr("y",H-5).attr("text-anchor","middle").text(pad(new Date(h0+i*36e5).getUTCHours()));
+  }
+  PB.slice().reverse().forEach((b,j)=>svg.append("text").attr("x",m.l-4).attr("y",m.t+j*rh+rh/2+3).attr("text-anchor","end").attr("fill",b.c).text(b.b));
+  svg.append("rect").attr("x",m.l).attr("y",m.t).attr("width",cw).attr("height",H-m.t-m.b).attr("fill","none").attr("stroke","#ffb547").attr("stroke-width",1.2).attr("rx",2);
+  const p=pathPredict(CFG.lat,CFG.lon,to.lat,to.lon,now),tg=$("propTarget");
+  tg.textContent=S.dx?`→ ${S.dx.label} · ${fmtD(dist(CFG.lat,CFG.lon,S.dx.lat,S.dx.lon))} · az ${Math.round(bearing(CFG.lat,CFG.lon,S.dx.lat,S.dx.lon))}°`:"Przykładowa ścieżka. Kliknij mapę, spot lub stację, by wybrać cel.";
+  tg.className="target"+(S.dx?"":" ex");tg.title=tg.textContent;
+  $("mufNow").textContent=`MUF ${p.muf.toFixed(1)} MHz · ${p.hops} hop${p.hops>1?"y":""}${S.dx?"":" (przykład)"}`;
+  $("hdrMuf").textContent=S.dx?`MUF → ${S.dx.label} ${p.muf.toFixed(1)} MHz`:"MUF: wybierz cel na mapie";
+}
+
+/* ======================= SDO ======================= */
+const SDO=[["0193","AIA 193 Å","korona"],["0171","AIA 171 Å","pętle"],["0304","AIA 304 Å","chromosfera"],["0131","AIA 131 Å","rozbłyski"],["HMIIC","HMI","plamy"],["HMIBC","HMI mag","pole magn."]];
+function renderSDO(){
+  const s=SDO.find(x=>x[0]===CFG.sdo)||SDO[0];$("sdoLbl").textContent=s[1].replace("AIA ","");$("sdoWrap").title=`${s[1]} (${s[2]}) · kliknij, aby zmienić filtr`;
+  $("sdoImg").src=`https://sdo.gsfc.nasa.gov/assets/img/latest/latest_256_${s[0]}.jpg?t=${Math.floor(Date.now()/9e5)}`;
+}
+$("sdoWrap").addEventListener("click",()=>{const i=SDO.findIndex(x=>x[0]===CFG.sdo);CFG.sdo=SDO[(i+1)%SDO.length][0];save();renderSDO()});
+
+/* ======================= NCDXF beacons ======================= */
+const BEACONS=[["4U1UN","Nowy Jork",40.75,-73.97],["VE8AT","Eureka, NU",79.99,-85.93],["W6WX","San Jose",37.15,-121.9],["KH6RS","Maui",20.77,-156.46],
+ ["ZL6B","Masterton",-41.06,175.58],["VK6RBP","Rolystone",-32.11,116.05],["JA2IGY","Mt. Asama",34.46,136.78],["RR9O","Nowosybirsk",54.98,82.9],
+ ["VR2B","Hongkong",22.27,114.15],["4S7B","Kolombo",6.9,79.87],["ZS6DN","Pretoria",-25.9,28.27],["5Z4B","Kikuyu",-1.25,36.7],
+ ["4X6TU","Tel Awiw",32.06,34.78],["OH2B","Lohja",60.32,24.03],["CS3B","Madera",32.82,-17.21],["LU4AA","Buenos Aires",-34.62,-58.36],
+ ["OA4B","Lima",-12.07,-76.95],["YV5B","Caracas",10.42,-66.86]];
+const BBANDS=[["20m",14100],["17m",18110],["15m",21150],["12m",24930],["10m",28200]];
+function beaconsNow(now){const t=Math.floor(now.getTime()/1000)%180,slot=Math.floor(t/10);
+  return {left:10-t%10,list:BBANDS.map(([b,f],i)=>({b,f,bc:BEACONS[(slot-i+18)%18]}))}}
+function renderBeacons(now){
+  const box=$("beacons"),{left,list}=beaconsNow(now);
+  box.innerHTML=list.map(x=>{const [c,city,la,lo]=x.bc,km=dist(CFG.lat,CFG.lon,la,lo),br=bearing(CFG.lat,CFG.lon,la,lo);
+    return `<div class="bcn"><em style="color:${bandColor(x.b)}">${x.b}</em><span><b>${c}</b> ${city}</span><span>${Math.round(km/100)/10}k km ${br.toFixed(0)}°</span></div>`}).join("");
+  $("bcnT").textContent=`zmiana za ${left}s`;
+  if(left===10||left===1)drawMapSoon();
+}
+
+/* ======================= spots ======================= */
+async function loadSpots(){
+  try{
+    const j=await getJSON("https://spothole.app/api/v1/spots?limit=400","spots");
+    const cut=Date.now()/1000-CFG.age*60;
+    S.spots=j.filter(s=>s.time>=cut&&s.freq).map(s=>{const khz=s.freq/1000,b=bandOf(khz);
+      return {...s,khz,band:s.band||(b&&b.b),km:(s.dx_latitude!=null)?dist(CFG.lat,CFG.lon,s.dx_latitude,s.dx_longitude):null}});
+    S.spots.forEach(s=>{if(watchMatch(s.dx_call))alertPush(`spot:${s.dx_call}:${s.band}:${Math.floor(s.time/3600)}`,`DX: ${s.dx_call} na ${s.khz.toFixed(1)} kHz ${s.mode||""} · ${s.dx_country||""} · spot od ${s.de_call||"?"}`,()=>{setView("spots");selectSpot(s)})});
+    renderFilters();renderSpots();renderBandAct();drawMap();
+  }catch(e){if(!S.spots.length)$("spotBody").innerHTML=`<tr><td colspan="9" class="empty">Nie udało się pobrać spotów (${esc(e.message)}). Kolejna próba za minutę.</td></tr>`}
+}
+const MODE_TYPES=[["CW","CW"],["PHONE","Fonia"],["DATA","Cyfrowe"]];
+const SOURCES=["Cluster","POTA","SOTA","WWFF","RBN"];
+const SRC_COL={POTA:"#6fdc8c",SOTA:"#ffcc66",WWFF:"#88bbee",Cluster:"#cc99cc",RBN:"#e0889a"};
+function chipSet(key,val,label,color){const on=CFG[key].includes(val);return `<button type="button" class="chip" data-key="${key}" data-val="${esc(val)}" aria-pressed="${on}">${color?`<span class="bdot" style="background:${color}"></span>`:""}${esc(label)}</button>`}
+function renderFilters(){
+  const present=new Set(S.spots.map(s=>s.band));
+  $("filters").innerHTML=BANDS.filter(b=>present.has(b.b)||CFG.bands.includes(b.b)).map(b=>chipSet("bands",b.b,b.b,b.c)).join("")+
+    `<span class="sep"></span>`+MODE_TYPES.map(([v,l])=>chipSet("modes",v,l)).join("")+
+    `<span class="sep"></span>`+SOURCES.map(v=>chipSet("sources",v,v)).join("");
+}
+$("filters").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const a=CFG[b.dataset.key],v=b.dataset.val,i=a.indexOf(v);i>=0?a.splice(i,1):a.push(v);save();renderFilters();renderSpots();drawMap()});
+function filteredSpots(){
+  return S.spots.filter(s=>(!CFG.bands.length||CFG.bands.includes(s.band))&&(!CFG.modes.length||CFG.modes.includes(s.mode_type))&&(!CFG.sources.length||CFG.sources.includes(s.source)));
+}
+function renderSpots(){
+  renderSpotsMini();const list=filteredSpots().sort((a,b)=>b.time-a.time).slice(0,250);
+  S.tabInfo.spots=`${list.length} z ${S.spots.length} · ${CFG.age} min`;renderTabInfo();
+  if(!list.length){$("spotBody").innerHTML=`<tr><td colspan="3" class="empty">Brak spotów dla wybranych filtrów.</td></tr>`;return}
+  $("spotBody").innerHTML=list.map(s=>{const t=new Date(s.time*1000),sig=s.sig_refs&&s.sig_refs.length?(s.sig_refs[0].id||s.sig_refs[0].name||""):"";
+    const tip=`${s.dx_call} · ${s.dx_country||""}\n${s.khz.toFixed(1)} kHz ${s.mode||""} · ${s.source}${sig?" "+sig:""} · ${hmU(t)} UTC\nde ${s.de_call||"?"}${s.km!=null?" · "+fmtD(s.km):""}\n${s.comment||""}`;
+    return `<tr data-id="${esc(s.id)}" class="${s.id===S.selSpotId?"sel":""}" title="${esc(tip)}">
+    <td class="cs"><span class="bdot" style="background:${bandColor(s.band)}"></span>${esc(s.dx_call)}</td>
+    <td class="d">${esc(s.mode||"—")}</td><td class="n">${s.khz.toFixed(1)}</td></tr>`}).join("");
+}
+$("spotBody").addEventListener("click",e=>{const tr=e.target.closest("tr[data-id]");if(!tr)return;const s=S.spots.find(x=>x.id===tr.dataset.id);if(!s)return;S.selSpotId===s.id?clearDX():selectSpot(s)});
+function selectSpot(s){
+  S.selSpotId=s.id;renderSpots();
+  if(s.dx_latitude!=null)setDX(s.dx_latitude,s.dx_longitude,s.dx_call,`${s.source} · ${s.khz.toFixed(1)} kHz ${s.mode||""}`);
+}
+function renderBandAct(){
+  const cnt={};S.spots.forEach(s=>{if(s.band)cnt[s.band]=(cnt[s.band]||0)+1});
+  const max=Math.max(1,...Object.values(cnt));
+  $("bandAct").innerHTML=BANDS.filter(b=>b.b!=="2m"||cnt["2m"]).map(b=>`<span style="color:${b.c}">${b.b}</span><div class="bbar"><i style="width:${(cnt[b.b]||0)/max*100}%;background:${b.c}"></i></div><span class="dim">${cnt[b.b]||0}</span>`).join("");
+}
+
+/* ======================= satellites ======================= */
+const SAT_PICK=[["ISS (ZARYA)","ISS"],["SAUDISAT 1C (SO-50)","SO-50"],["RS-44 & BREEZE-KM R/B","RS-44"],["OSCAR 7 (AO-7)","AO-7"],["JAS-2 (FO-29)","FO-29"],["GREENCUBE (IO-117)","IO-117"],["FUNCUBE-1 (AO-73)","AO-73"],["ASRTU-1 (AO-123)","AO-123"],["JY1SAT (JO-97)","JO-97"],["XW-3 (CAS-9)","CAS-9"],["FOX-1A (AO-85)","AO-85"]];
+async function loadTLE(){
+  if(typeof satellite==="undefined"){setStatus("tle",{s:"err",msg:"brak biblioteki satellite.js"});return}
+  let txt=null;
+  try{const c=JSON.parse(localStorage.getItem("hamdeck_tle")||"null");if(c&&Date.now()-c.t<6*36e5)txt=c.txt}catch(e){}
+  if(!txt){setStatus("tle",{s:"load"});
+    try{const r=await fetch("https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle");if(!r.ok)throw new Error("HTTP "+r.status);txt=await r.text();
+      try{localStorage.setItem("hamdeck_tle",JSON.stringify({t:Date.now(),txt}))}catch(e){}}
+    catch(e){setStatus("tle",{s:"err",msg:e.message});$("satList").innerHTML=`<div class="empty">Brak danych TLE z Celestrak.</div>`;return}}
+  setStatus("tle",{s:"ok",t:new Date()});
+  const L=txt.split(/\r?\n/);S.sats=[];
+  for(let i=0;i+2<L.length;i+=3){const name=L[i].trim(),p=SAT_PICK.find(x=>x[0]===name);if(p&&L[i+1].startsWith("1 "))S.sats.push({name:p[1],full:name,rec:satellite.twoline2satrec(L[i+1],L[i+2])})}
+  computePasses();updateSats();
+}
+function satLook(rec,d){
+  const pv=satellite.propagate(rec,d);if(!pv||!pv.position)return null;
+  const g=satellite.gstime(d),gd=satellite.eciToGeodetic(pv.position,g);
+  const obs={latitude:CFG.lat*D2R,longitude:CFG.lon*D2R,height:0.1};
+  const la=satellite.ecfToLookAngles(obs,satellite.eciToEcf(pv.position,g));
+  return {lat:gd.latitude*R2D,lon:norm180(gd.longitude*R2D),h:gd.height,el:la.elevation*R2D,az:norm360(la.azimuth*R2D)};
+}
+function computePasses(){
+  const now=Date.now();
+  S.sats.forEach(s=>{
+    let aos=null,los=null,maxEl=-90,cur=satLook(s.rec,new Date(now));if(!cur){s.pass=null;return}
+    if(cur.el>0)aos=new Date(now);
+    for(let t=now;t<now+864e5;t+=30e3){const l=satLook(s.rec,new Date(t));if(!l)break;
+      if(!aos&&l.el>0)aos=new Date(t);if(aos){maxEl=Math.max(maxEl,l.el);if(l.el<0){los=new Date(t);break}}}
+    s.pass=aos?{aos,los,maxEl}:null;
+  });
+  S.passT=now;
+}
+function updateSats(){
+  if(!S.sats.length)return;const now=new Date();
+  S.sats.forEach(s=>{const prev=s.cur?s.cur.el:null;s.cur=satLook(s.rec,now);const p=s.pass,c=s.cur;
+    if(!c||!p||p.maxEl<CFG.alertSatEl)return;
+    const show=()=>{CFG.sat=s.name;save();setView("sats");updateSats();drawMap()},mins=(p.aos-now)/6e4;
+    if(mins>4&&mins<=5)alertPush(`satsoon:${s.name}:${+p.aos}`,`${s.name}: przelot za 5 min · ${hmU(p.aos)} UTC · maks. elewacja ${Math.round(p.maxEl)}°`,show);
+    if(prev!=null&&prev<=0&&c.el>0)alertPush(`sataos:${s.name}:${+p.aos}`,`${s.name}: początek przelotu · az ${c.az.toFixed(0)}° · maks. elewacja ${Math.round(p.maxEl)}°`,show);
+  });
+  if(S.sats.some(s=>s.pass&&s.pass.los&&s.pass.los<now)||Date.now()-S.passT>6e5)computePasses();
+  const list=S.sats.slice().sort((a,b)=>(a.pass?a.pass.aos:Infinity)-(b.pass?b.pass.aos:Infinity));
+  $("satList").innerHTML=list.map(s=>{const up=s.cur&&s.cur.el>0,p=s.pass;
+    let when="brak przelotu 24h";if(up)when=`<span class="up">NAD HORYZONTEM · az ${s.cur.az.toFixed(0)}° el ${s.cur.el.toFixed(0)}°</span>`;
+    else if(p){const m=Math.round((p.aos-now)/6e4);when=`za ${m>=60?Math.floor(m/60)+" h "+pad(m%60):m+" min"} · ${hmU(p.aos)}`}
+    return `<div class="sat ${CFG.sat===s.name?"sel":""}" data-n="${esc(s.name)}" role="button" tabindex="0"><b>${esc(s.name)}</b><span class="dim mono" style="font-size:11px">${when}</span><span class="mono dim" style="font-size:11px">${p?Math.round(p.maxEl)+"°":""}</span></div>`}).join("");
+  $("satT").textContent=`${S.sats.length} satelitów amatorskich · ostatnia kolumna: maks. elewacja przelotu · kliknij, by pokazać zasięg i ślad na mapie`;
+  if(isShown("satsMini"))$("satsMini").innerHTML=list.slice(0,8).map(s=>{const up=s.cur&&s.cur.el>0,p=s.pass;
+    const w=up?`<span class="up">teraz el ${s.cur.el.toFixed(0)}°</span>`:p?`${hmU(p.aos)} · ${Math.round((p.aos-now)/6e4)} min`:"—";
+    return `<div class="mrow" data-sat="${esc(s.name)}"><span></span><b>${esc(s.name)}</b><span class="n">${w}</span><span class="n">${p?Math.round(p.maxEl)+"°":""}</span></div>`}).join("");
+}
+$("satList").addEventListener("click",e=>{const r=e.target.closest(".sat");if(!r)return;CFG.sat=CFG.sat===r.dataset.n?"":r.dataset.n;save();updateSats();drawMap()});
+
+/* ======================= aurora ======================= */
+async function loadAurora(){
+  try{const j=await getJSON("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json","aurora");
+    S.aurora=j.coordinates.filter(c=>c[2]>=4);drawMap()}catch(e){}
+}
+
+/* ======================= panes / slots ======================= */
+const wEl=id=>document.querySelector(`[data-w="${id}"]`);
+function placeOf(id){if(!id)return null;for(const g of["top","left"]){const i=CFG.slots[g].indexOf(id);if(i>=0)return {g,i}}return null}
+const isShown=id=>!!placeOf(id);
+function renderLayout(){
+  const park=$("parking");document.querySelectorAll("[data-w]").forEach(el=>park.appendChild(el));
+  const fill=(g,host)=>{host.innerHTML="";CFG.slots[g].forEach((id,i)=>{
+    const s=document.createElement("div");s.dataset.g=g;s.dataset.i=i;
+    if(id&&wEl(id)){s.className="slot";s.appendChild(wEl(id))}
+    else{s.className="slot empty";s.innerHTML=`<button type="button" class="addbtn" title="Wybierz zawartość tego okna" aria-label="Wybierz zawartość pustego okna">+</button>`}
+    host.appendChild(s)})};
+  fill("top",$("topPanes"));fill("left",$("leftSlots"));
+  refreshPanes();
+}
+function refreshPanes(){
+  renderMiniAll();renderSwPanes();renderBandCond();updateAstro();updateSats();drawHeat();renderSDO();renderBandAct();
+  if(isShown("beacons"))renderBeacons(new Date());
+  renderPskMini();renderHabMini();
+}
+// the first label of every pane opens the content menu
+document.querySelectorAll("#parking [data-w] > .bh > .lbl:first-child").forEach(l=>{l.classList.add("plbl");l.setAttribute("role","button");l.tabIndex=0;l.title="Kliknij, aby zmienić zawartość okna lub je wyłączyć"});
+const menu=$("menu");
+function openMenu(slot,anchor){
+  const g=slot.dataset.g,i=+slot.dataset.i,cur=CFG.slots[g][i];
+  menu.innerHTML=`<div class="src-note" style="padding:2px 8px 4px">Zawartość okna</div>`+Object.entries(WIDGETS).map(([id,[n,d]])=>{
+      const p=placeOf(id),elsewhere=p&&!(p.g===g&&p.i===i);
+      return `<button type="button" role="menuitem" data-id="${id}" class="${id===cur?"cur":""}">${n}<small>${id===cur?"teraz tutaj":elsewhere?"w innym oknie · zamienią się":d}</small></button>`}).join("")+
+    (cur?`<hr><button type="button" role="menuitem" data-id="" class="off">Wyłącz to okno<small>zostaw puste miejsce</small></button>`:"");
+  menu.dataset.g=g;menu.dataset.i=i;menu.hidden=false;
+  const r=anchor.getBoundingClientRect(),mw=menu.offsetWidth,mh=menu.offsetHeight;
+  menu.style.left=Math.max(8,Math.min(r.left,innerWidth-mw-8))+"px";
+  menu.style.top=(r.bottom+4+mh<innerHeight?r.bottom+4:Math.max(8,r.top-mh-4))+"px";
+  (menu.querySelector(".cur")||menu.querySelector("button")).focus();
+}
+function closeMenu(){menu.hidden=true}
+menu.addEventListener("click",e=>{const b=e.target.closest("button[data-id]");if(!b)return;
+  const g=menu.dataset.g,i=+menu.dataset.i,cur=CFG.slots[g][i],id=b.dataset.id,p=placeOf(id);
+  if(p&&!(p.g===g&&p.i===i))CFG.slots[p.g][p.i]=cur||"";
+  CFG.slots[g][i]=id;save();closeMenu();renderLayout();
+});
+document.addEventListener("click",e=>{
+  const l=e.target.closest(".slot .plbl, .slot .addbtn");
+  if(l){e.stopPropagation();const s=l.closest(".slot");if(!menu.hidden&&menu.dataset.g===s.dataset.g&&menu.dataset.i===s.dataset.i)return closeMenu();return openMenu(s,l)}
+  if(!menu.hidden&&!e.target.closest("#menu"))closeMenu();
+},true);
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")closeMenu();
+  if((e.key==="Enter"||e.key===" ")&&e.target.classList&&e.target.classList.contains("plbl")){e.preventDefault();openMenu(e.target.closest(".slot"),e.target)}
+});
+
+/* ======================= right column views (rail) ======================= */
+const VIEWS={spots:"Spoty DX (na żywo)",aprs:"APRS w okolicy",sondes:"Radiosondy",sats:"Satelity · przeloty",psk:"PSK Reporter",solar:"Pogoda kosmiczna"};
+function renderView(){
+  document.querySelectorAll(".navp[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.view===CFG.view)));
+  document.querySelectorAll(".view").forEach(v=>v.hidden=v.dataset.view!==CFG.view);
+  $("viewTitle").textContent=VIEWS[CFG.view]||"";renderTabInfo();
+}
+const renderTabs=renderView;
+function setView(v){CFG.view=v;save();renderView()}
+function renderTabInfo(){$("tabInfo").textContent=S.tabInfo[CFG.view]||""}
+document.querySelector(".rail").addEventListener("click",e=>{const b=e.target.closest(".navp[data-view]");if(b)setView(b.dataset.view)});
+$("navLocal").addEventListener("click",()=>{
+  if(CFG.proj==="local"){CFG.proj=CFG.lastProj&&CFG.lastProj!=="local"?CFG.lastProj:"eq"}else{CFG.lastProj=CFG.proj;CFG.proj="local"}
+  save();renderMapTools();setupProj();resetZoom();drawMap();
+});
+
+/* ======================= small list panes ======================= */
+function renderMiniAll(){renderAprsMini();renderSondeMini();renderSpotsMini();renderClocks()}
+function renderAprsMini(){
+  if(!isShown("aprsMini"))return;
+  if(S.aprsState==="nobridge"){$("aprsMini").innerHTML=`<div class="mempty">Uruchom mostek: <code>start-hamdeck.cmd</code></div>`;$("aprsMiniT").textContent="offline";return}
+  const list=aprsList().filter(a=>Date.now()-a.t<45*6e4).sort((a,b)=>a.km-b.km).slice(0,12);
+  $("aprsMiniT").textContent=`${S.aprs.size} · ${CFG.aprsRange} km`;
+  $("aprsMini").innerHTML=list.length?list.map(a=>`<div class="mrow" data-aprs="${esc(a.name)}" title="${esc(a.desc)}"><span class="asym" style="${symCss(a.tbl,a.code)}"></span><b>${esc(a.name)}</b><span class="n">${a.km<10?a.km.toFixed(1):Math.round(a.km)} km</span><span class="n">${ago(a.t)}</span></div>`).join(""):`<div class="mempty">${S.aprsState==="ok"?"Czekam na pakiety…":"Łączenie z APRS-IS…"}</div>`;
+}
+function renderSondeMini(){
+  if(!isShown("sondeMini"))return;
+  const list=S.sondes.slice().sort((a,b)=>((a.state==="up"||a.state==="down")?0:1)-((b.state==="up"||b.state==="down")?0:1)||a.km-b.km).slice(0,10);
+  $("sondeMiniT").textContent=`${CFG.sondeRange} km`;
+  $("sondeMini").innerHTML=list.length?list.map(s=>{const vv=s.vel_v||0;return `<div class="mrow" data-sonde="${esc(s.serial)}">${sondeSvg(s.state,SONDE_COL[s.state])}<b>${esc(s.serial)}</b><span class="n">${(s.alt/1000).toFixed(1)} km <span class="${vv>0.5?"up":vv<-0.5?"down":""}">${vv>0?"+":""}${vv.toFixed(0)}</span></span><span class="n">${Math.round(s.km)} km</span></div>`}).join(""):`<div class="mempty">Brak radiosond w ${CFG.sondeRange} km (3 h). Starty ok. 11 i 23 UTC.</div>`;
+}
+function renderSpotsMini(){
+  if(!isShown("spotsMini"))return;
+  const list=filteredSpots().sort((a,b)=>b.time-a.time).slice(0,12);
+  $("spotsMini").innerHTML=list.length?list.map(s=>`<div class="mrow" data-spot="${esc(s.id)}"><span class="bdot" style="background:${bandColor(s.band)};margin:0"></span><b>${esc(s.dx_call)}</b><span class="n">${s.khz.toFixed(1)}</span><span class="n">${hmU(new Date(s.time*1000))}</span></div>`).join(""):`<div class="mempty">Brak spotów.</div>`;
+}
+const CLOCKS=[["UTC","UTC"],["Nowy Jork","America/New_York"],["Los Angeles","America/Los_Angeles"],["Londyn","Europe/London"],["Moskwa","Europe/Moscow"],["Tokio","Asia/Tokyo"],["Sydney","Australia/Sydney"]];
+function renderClocks(){
+  if(!isShown("clocks"))return;const now=new Date();
+  const rows=CLOCKS.map(([n,tz])=>{let t="--";try{t=now.toLocaleTimeString("pl-PL",{timeZone:tz,hour:"2-digit",minute:"2-digit",hour12:!CFG.h24})}catch(e){}
+    let d="";try{d=now.toLocaleDateString("pl-PL",{timeZone:tz,weekday:"short"})}catch(e){}return [n,t,d]});
+  if(S.dx&&S.dxWx)rows.push([`DX ${S.dx.label}`,hm(now,S.dxWx.utc_offset_seconds/60),""]);
+  $("clocks").innerHTML=rows.map(([n,t,d])=>`<div class="mrow" style="cursor:default"><span></span><b style="font-weight:500">${esc(n)}</b><span class="n">${esc(d)}</span><span class="n" style="color:var(--txt)">${esc(t)}</span></div>`).join("");
+}
+document.addEventListener("click",e=>{const r=e.target.closest(".mrow");if(!r)return;
+  if(r.dataset.aprs)selectAPRS(r.dataset.aprs);else if(r.dataset.sonde)selectSonde(r.dataset.sonde);
+  else if(r.dataset.sat){CFG.sat=r.dataset.sat;save();updateSats();drawMap()}
+  else if(r.dataset.spot){const s=S.spots.find(x=>x.id===r.dataset.spot);if(s)selectSpot(s)}});
+
+/* ======================= MUF contours (KC2G) ======================= */
+async function loadMuf(){
+  try{const j=await getJSON("https://prop.kc2g.com/renders/current/mufd-normal-now.geojson","muf");
+    S.muf=j.features.filter(f=>f.geometry&&/LineString/.test(f.geometry.type));S.mufT=new Date();
+    $("mSrc").textContent=`MUF (KC2G) · ${hmU(S.mufT)} UTC · ${S.muf.length} izolinii`;drawMap()}catch(e){$("mSrc").textContent="MUF: brak danych KC2G"}
+}
+
+/* ======================= alerts in the footer ======================= */
+// One alert at a time replaces the ticker, blinks red for a few seconds, then the ticker returns.
+const ALERT={q:[],cur:null,seen:new Set(),timer:0,log:[]};
+const ALERT_MS=9000;
+function alertPush(key,text,action,{prime=false}={}){
+  if(ALERT.seen.has(key))return;ALERT.seen.add(key);if(prime)return; // prime = remember without showing (startup data)
+  ALERT.q.push({text,action,t:new Date()});if(ALERT.q.length>8)ALERT.q.shift();
+  if(!ALERT.cur)alertNext();
+}
+function alertNext(){
+  clearTimeout(ALERT.timer);const a=ALERT.q.shift(),bar=$("alertBar");ALERT.cur=a||null;
+  if(!a){bar.hidden=true;$("tickBox").hidden=false;return}
+  ALERT.log.unshift(a);ALERT.log.length=Math.min(ALERT.log.length,30);
+  $("tickBox").hidden=true;bar.hidden=false;
+  bar.innerHTML=`⚠ ${esc(a.text)}<small>${hmU(a.t)} UTC${ALERT.q.length?` · +${ALERT.q.length}`:""}</small>`;
+  bar.style.animation="none";void bar.offsetWidth;bar.style.animation="";
+  beep();ALERT.timer=setTimeout(alertNext,ALERT_MS);
+}
+$("alertBar").addEventListener("click",()=>{const a=ALERT.cur;if(a&&a.action)try{a.action()}catch(e){}alertNext()});
+let audioCtx=null;
+function beep(){
+  if(!CFG.alertSound)return;
+  try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();const t=audioCtx.currentTime;
+    [0,0.22].forEach(d=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.frequency.value=880;o.connect(g);g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001,t+d);g.gain.exponentialRampToValueAtTime(0.25,t+d+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+d+0.16);o.start(t+d);o.stop(t+d+0.18)})}catch(e){}
+}
+// watched callsigns: "SP9ABC, 3Y0*, *VK0*"
+function watchMatch(call){
+  const list=(CFG.watch||"").toUpperCase().split(/[\s,;]+/).filter(Boolean);if(!list.length||!call)return false;
+  const c=call.toUpperCase();return list.some(p=>new RegExp("^"+p.replace(/[.+?^${}()|[\]\\]/g,"\\$&").replace(/\*/g,".*")+"$").test(c));
+}
+const scaleTxt={R:"zaniki radiowe",S:"burza protonowa",G:"burza geomagnetyczna"};
+
+/* ======================= ticker ======================= */
+function updateTicker(){
+  const sw=S.sw,x=S.xray.length?xClass(S.xray[S.xray.length-1].f):"--";
+  const parts=[`${CFG.call} · ${toGrid(CFG.lat,CFG.lon,6)}`,`SFI ${sw.sfi??"--"}`,`SSN ${sw.ssn??"--"}`,`Kp ${sw.kp!=null?sw.kp.toFixed(1):"--"}`,`A ${sw.a??"--"}`,
+    `wiatr ${sw.wind??"--"} km/s`,`Bz ${sw.bz??"--"} nT`,`rozbłyski ${x}`,S.scales||"",`WX ${$("wxT").textContent} ${$("wxD").textContent}`,
+    `spoty ${S.spots.length}`,`APRS ${S.aprs.size}`,`radiosondy ${S.sondes.length}`,`balony ${S.habs.length}`,
+    "DX: Spothole","Słońce: NOAA SWPC","SDO: NASA","MUF: KC2G","Pogoda: Open-Meteo","APRS: APRS-IS","Radiosondy: SondeHub","Satelity: CelesTrak","Beacony: NCDXF/IARU","PSK: PSK Reporter","Ikony APRS: aprs.fi (OH7LZB, CC BY-SA)"];
+  const txt=parts.filter(Boolean).join("  ·  ")+"  ·  ";$("ticker").textContent=txt+txt;
+}
+
+/* ======================= APRS ======================= */
+// APRS symbol icons (aprs.fi set, CC BY-SA 2.0): 16×6 grid per sheet, ordered by character code from "!".
+// Sheet 0 = primary table "/", sheet 1 = alternate table "\", sheet 2 = overlay characters.
+const SYM_BASE="https://cdn.jsdelivr.net/gh/hessu/aprs-symbols@f2286a9cd43eb6ba4501250b4c39fff111e3796c/png/aprs-symbols-48-";
+const SYMIMG=[0,1,2].map(i=>{const im=new Image();im.onload=()=>drawMapSoon();im.src=SYM_BASE+i+".png";return im});
+function symParts(tbl,code){
+  const idx=c=>{const n=(c||"?").charCodeAt(0)-33;return n>=0&&n<96?n:30};
+  let sheet=1,ov=null;
+  if(tbl==="/")sheet=0;else if(tbl==="\\")sheet=1;else if(/[0-9A-Z]/.test(tbl||""))ov=tbl;else if(/[a-j]/.test(tbl||""))ov=String(tbl.charCodeAt(0)-97);
+  return {sheet,i:idx(code),ov:ov!=null?idx(ov):null};
+}
+function symCss(tbl,code,px=16){
+  const p=symParts(tbl,code),pos=i=>`${-(i%16)*px}px ${-Math.floor(i/16)*px}px`,sz=`${16*px}px ${6*px}px`,imgs=[],pl=[];
+  if(p.ov!=null){imgs.push(`url(${SYM_BASE}2.png)`);pl.push(pos(p.ov))}
+  imgs.push(`url(${SYM_BASE}${p.sheet}.png)`);pl.push(pos(p.i));
+  return `background-image:${imgs.join(",")};background-position:${pl.join(",")};background-size:${imgs.map(()=>sz).join(",")}`;
+}
+function symDraw(c,tbl,code,x,y,s){
+  const p=symParts(tbl,code),im=SYMIMG[p.sheet];if(!im.complete||!im.naturalWidth)return false;
+  const d=(img,i)=>c.drawImage(img,(i%16)*48,Math.floor(i/16)*48,48,48,x-s/2,y-s/2,s,s);
+  d(im,p.i);if(p.ov!=null&&SYMIMG[2].complete&&SYMIMG[2].naturalWidth)d(SYMIMG[2],p.ov);return true;
+}
+const b91=s=>{let v=0;for(const c of s)v=v*91+(c.charCodeAt(0)-33);return v};
+// symbol → [opis, kategoria]
+const APRS_SYM={"/-":["dom","fixed"],"/>":["samochód","mobile"],"/_":["pogoda","wx"],"\\_":["pogoda","wx"],"/#":["digipeater","digi"],"\\#":["digipeater","digi"],
+ "/&":["bramka HF","digi"],"\\&":["iGate","digi"],"/r":["przemiennik","digi"],"/O":["balon","air"],"/k":["ciężarówka","mobile"],"/u":["ciężarówka","mobile"],
+ "/v":["van","mobile"],"/j":["jeep","mobile"],"/[":["pieszy","mobile"],"/b":["rower","mobile"],"/<":["motocykl","mobile"],"/U":["autobus","mobile"],"/R":["kamper","mobile"],
+ "/Y":["jacht","mobile"],"/s":["statek","mobile"],"/^":["samolot","air"],"/'":["samolot","air"],"/X":["śmigłowiec","air"],"/a":["ambulans","mobile"],"/f":["straż","mobile"],
+ "/y":["dom z anteną","fixed"],"/n":["węzeł","digi"],"/`":["antena","fixed"],"/l":["laptop","fixed"],"/$":["telefon","mobile"],"/;":["kemping","fixed"],"/=":["pociąg","mobile"],
+ "\\n":["węzeł","digi"],"\\>":["samochód","mobile"],"\\a":["ARES","fixed"],"/W":["NWS","wx"],"/E":["oko/zdarzenie","fixed"],"/h":["szpital","fixed"],"/+":["Czerwony Krzyż","fixed"]};
+const APRS_CAT={mobile:["#56cdf2","Mobilne"],fixed:["#ffb547","Stałe"],digi:["#5bd18b","Digi / iGate"],wx:["#8aa8ff","Pogoda"],air:["#ff7ad9","Lotnicze"],obj:["#c9b6ff","Obiekty"],other:["#9fb0c0","Inne"]};
+function symInfo(tbl,code,isObj){
+  const k=(tbl==="/"?"/":"\\")+code,s=APRS_SYM[k]||APRS_SYM["/"+code];
+  if(s)return {desc:s[0],cat:isObj&&s[1]==="fixed"?"obj":s[1]};
+  return {desc:`symbol ${tbl}${code}`,cat:isObj?"obj":"other"};
+}
+function parsePos(p){
+  let m=p.match(/^(\d{2})([\d ]{2}\.[\d ]{2})([NS])(.)(\d{3})([\d ]{2}\.[\d ]{2})([EW])(.)/);
+  if(m){const lat=(+m[1]+parseFloat(m[2].replace(/ /g,"0"))/60)*(m[3]==="S"?-1:1),lon=(+m[5]+parseFloat(m[6].replace(/ /g,"0"))/60)*(m[7]==="W"?-1:1);
+    let rest=p.slice(19),course=null,speed=null;const cs=rest.match(/^(\d{3})\/(\d{3})/);if(cs&&m[8]!=="_"){course=+cs[1];speed=+cs[2]*1.852;rest=rest.slice(7)}
+    return {lat,lon,tbl:m[4],code:m[8],comment:rest,course,speed}}
+  if(/^[\/\\A-Za-j]/.test(p)&&p.length>=13){
+    const lat=90-b91(p.slice(1,5))/380926,lon=-180+b91(p.slice(5,9))/190463,code=p[9];
+    let course=null,speed=null;const c=p.charCodeAt(10)-33,s=p.charCodeAt(11)-33,T=p.charCodeAt(12)-33;
+    if(p[10]!==" "&&c>=0&&c<=89&&!((T>>3)&2&&false)){course=c*4;speed=(1.08**s-1)*1.852}
+    if(Math.abs(lat)<=90&&Math.abs(lon)<=180)return {lat,lon,tbl:p[0],code,comment:p.slice(13),course,speed};
+  }
+  return null;
+}
+function parseMicE(dst,info){
+  if(dst.length<6||info.length<9)return null;const d=dst.slice(0,6);let digs="";
+  for(const ch of d){if(ch>="0"&&ch<="9")digs+=ch;else if(ch>="A"&&ch<="J")digs+=ch.charCodeAt(0)-65;else if(ch>="P"&&ch<="Y")digs+=ch.charCodeAt(0)-80;else if("KLZ".includes(ch))digs+="0";else return null}
+  const isN=d[3]>="P",off=d[4]>="P",isW=d[5]>="P";
+  let lat=+digs.slice(0,2)+(+digs.slice(2,4)+ +digs.slice(4,6)/100)/60;if(!isN)lat=-lat;
+  let ld=info.charCodeAt(1)-28;if(off)ld+=100;if(ld>=180&&ld<=189)ld-=80;else if(ld>=190&&ld<=199)ld-=190;
+  let lm=info.charCodeAt(2)-28;if(lm>=60)lm-=60;const lh=info.charCodeAt(3)-28;
+  let lon=ld+(lm+lh/100)/60;if(isW)lon=-lon;
+  const sp=info.charCodeAt(4)-28,dc=info.charCodeAt(5)-28,se=info.charCodeAt(6)-28;
+  let speed=sp*10+Math.floor(dc/10);if(speed>=800)speed-=800;let course=(dc%10)*100+se;if(course>=400)course-=400;
+  let comment=info.slice(9),alt=null;const am=comment.match(/^.{0,1}([!-{]{3})\}/);if(am){alt=b91(am[1])-10000;comment=comment.slice(am[0].length)}
+  comment=comment.replace(/^[`'>\]=^]/,"").replace(/[_=]$/,"");
+  if(Math.abs(lat)>90||Math.abs(lon)>180)return null;
+  return {lat,lon,code:info[7],tbl:info[8],comment,course:speed?course:null,speed:speed*1.852,alt};
+}
+function parseAPRS(raw){
+  const i=raw.indexOf(":");if(i<0)return null;
+  const head=raw.slice(0,i),body=raw.slice(i+1),gt=head.indexOf(">");if(gt<1)return null;
+  const src=head.slice(0,gt),hp=head.slice(gt+1).split(","),dst=hp[0],path=hp.slice(1);
+  const t=body[0];let name=src,isObj=false,pos=null;
+  if(t==="}")return parseAPRS(body.slice(1));
+  if(t==="!"||t==="=")pos=parsePos(body.slice(1));
+  else if(t==="/"||t==="@")pos=parsePos(body.slice(8));
+  else if(t===";"){name=body.slice(1,10).trim();isObj=true;if(body[10]==="_")return {kill:name};pos=parsePos(body.slice(18))}
+  else if(t===")"){const m=body.slice(1).match(/^([^!_]{3,9})([!_])/);if(!m)return null;name=m[1].trim();isObj=true;if(m[2]==="_")return {kill:name};pos=parsePos(body.slice(1+m[0].length))}
+  else if(t==="`"||t==="'"||t==="\x1c"||t==="\x1d")pos=parseMicE(dst,body);
+  if(!pos)return null;
+  if(pos.alt==null){const a=pos.comment.match(/\/A=(-?\d{6})/);if(a){pos.alt=+a[1]*0.3048;pos.comment=pos.comment.replace(a[0],"")}}
+  const used=path.filter(p=>p.endsWith("*")).map(p=>p.slice(0,-1)).filter(p=>p!=="TCPIP"),q=path.findIndex(p=>p.startsWith("qA"));
+  const via=path.some(p=>p.startsWith("TCPIP"))?"Internet":used.length?used.filter(x=>!/^WIDE|^TRACE|^RELAY/.test(x)).join(">")||"digi":(q>=0&&path[q+1]?"iGate "+path[q+1]:"");
+  return {name,src,isObj,via,...pos,comment:pos.comment.trim(),...symInfo(pos.tbl,pos.code,isObj)};
+}
+// stations beacon every 10–30 min, so for the first 30 min every station looks new: only remember them then
+const APRS_QUIET_UNTIL=Date.now()+30*6e4;
+async function loadAPRS(){
+  const url=`${BR()}/packets?lat=${CFG.lat.toFixed(3)}&lon=${CFG.lon.toFixed(3)}&range=${CFG.aprsRange}&call=${encodeURIComponent(CFG.call)}&since=${S.aprsSince}`;
+  try{
+    const r=await fetch(url,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();
+    if(j.last<S.aprsSince){S.aprs.clear();S.aprsPrimed=false} // bridge restarted / filter changed
+    S.aprsSince=j.last;S.aprsState=j.connected?"ok":"connecting";S.aprsServer=j.server;
+    j.packets.forEach(p=>{const a=parseAPRS(p.raw);if(!a)return;if(a.kill){S.aprs.delete(a.kill);return}
+      const akm=dist(CFG.lat,CFG.lon,a.lat,a.lon);if(akm>CFG.aprsRange*1.1)return; // bridge may serve other areas too
+      if(!S.aprs.has(a.name)&&CFG.alertAprsKm>0&&akm<=CFG.alertAprsKm)alertPush(`aprs:${a.name}`,`APRS: nowa stacja ${a.name} · ${a.desc} · ${akm<10?akm.toFixed(1):Math.round(akm)} km ${Math.round(bearing(CFG.lat,CFG.lon,a.lat,a.lon))}°`,()=>{setView("aprs");selectAPRS(a.name)},{prime:!S.aprsPrimed||Date.now()<APRS_QUIET_UNTIL});
+      const o=S.aprs.get(a.name)||{track:[],n:0};
+      const moved=!o.lat||Math.abs(o.lat-a.lat)>1e-4||Math.abs(o.lon-a.lon)>1e-4;
+      Object.assign(o,a,{t:p.t,n:o.n+1,raw:p.raw});if(moved)o.track.push([a.lon,a.lat,p.t]);if(o.track.length>60)o.track.shift();
+      S.aprs.set(a.name,o)});
+    S.aprsPrimed=true;
+    const cut=Date.now()-90*6e4;for(const [k,v] of S.aprs)if(v.t<cut)S.aprs.delete(k);
+    setStatus("aprs",{s:j.connected?"ok":"load",t:new Date(),msg:j.server});
+  }catch(e){S.aprsState="nobridge";setStatus("aprs",{s:"err",msg:"mostek APRS nie odpowiada"})}
+  renderAPRS();if(CFG.layers.aprs)drawMapSoon();
+}
+function aprsList(){
+  return [...S.aprs.values()].filter(a=>!CFG.aprsCats.length||CFG.aprsCats.includes(a.cat)).map(a=>({...a,km:dist(CFG.lat,CFG.lon,a.lat,a.lon),az:bearing(CFG.lat,CFG.lon,a.lat,a.lon)}));
+}
+const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?s+" s":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+pad(Math.floor(s%3600/60))};
+function renderAPRS(){
+  renderAprsMini();const cnt={};for(const a of S.aprs.values())cnt[a.cat]=(cnt[a.cat]||0)+1;
+  $("aprsFilters").innerHTML=Object.entries(APRS_CAT).filter(([k])=>cnt[k]||CFG.aprsCats.includes(k)).map(([k,[c,l]])=>
+    `<button type="button" class="chip" data-cat="${k}" aria-pressed="${CFG.aprsCats.includes(k)}"><span class="bdot" style="background:${c}"></span>${l} ${cnt[k]||0}</button>`).join("");
+  const list=aprsList().sort((a,b)=>b.t-a.t);$("tcAprs").textContent=S.aprs.size||"";
+  S.tabInfo.aprs=S.aprsState==="ok"?`${S.aprs.size} stacji · ${CFG.aprsRange} km · ${S.aprsServer||"APRS-IS"}`:S.aprsState==="connecting"?"łączenie z APRS-IS…":"mostek offline";renderTabInfo();
+  if(S.aprsState==="nobridge"){$("aprsBody").innerHTML=`<tr><td colspan="4" class="empty">APRS wymaga małego mostka, bo przeglądarka nie łączy się z APRS-IS.<br><br>Uruchom <code>start-hamdeck.cmd</code><br>albo <code>node aprs-bridge.mjs</code><br><br>Strona sprawdza ${esc(CFG.bridge)} co 10 s.</td></tr>`;return}
+  if(!list.length){$("aprsBody").innerHTML=`<tr><td colspan="4" class="empty">${S.aprsState==="ok"?`Połączono. Czekam na pakiety w promieniu ${CFG.aprsRange} km…`:"Łączenie z APRS-IS…"}</td></tr>`;return}
+  $("aprsBody").innerHTML=list.slice(0,300).map(a=>{const c=APRS_CAT[a.cat][0];
+    const mv=[a.speed>1?`${Math.round(a.speed)} km/h ${a.course!=null?a.course+"°":""}`:"",a.alt!=null?`${Math.round(a.alt)} m`:""].filter(Boolean).join(" · ");
+    const tip=`${a.name} · ${a.desc}${a.isObj?" (obiekt od "+a.src+")":""}\n${fmtD(a.km)} · az ${Math.round(a.az)}°${mv?" · "+mv:""}${a.via?"\nvia "+a.via:""}\n${a.comment||""}`;
+    return `<tr data-aprs="${esc(a.name)}" class="${S.aprsSel===a.name?"sel":""}" title="${esc(tip)}">
+    <td class="cs"><span class="asym" style="${symCss(a.tbl,a.code)}"></span>${esc(a.name)}</td>
+    <td class="d ell">${esc(a.desc)}</td><td class="n">${a.km<10?a.km.toFixed(1):Math.round(a.km)}</td><td class="n d">${ago(a.t)}</td></tr>`}).join("");
+}
+$("aprsFilters").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const i=CFG.aprsCats.indexOf(b.dataset.cat);i>=0?CFG.aprsCats.splice(i,1):CFG.aprsCats.push(b.dataset.cat);save();renderAPRS();drawMap()});
+$("aprsBody").addEventListener("click",e=>{const tr=e.target.closest("tr[data-aprs]");if(tr)selectAPRS(tr.dataset.aprs)});
+function selectAPRS(name){const a=S.aprs.get(name);if(!a)return;S.aprsSel=name;S.selSpotId=null;renderAPRS();setDX(a.lat,a.lon,a.name,`APRS · ${a.desc}`)}
+
+/* ======================= local bridge address ======================= */
+// A page served over http(s) — by the local bridge (http://localhost:8073/) or by a server
+// such as https://hamdeck.example.org — talks to the bridge at its own address.
+// Only a page opened as a file uses the address from the settings.
+const BR=()=>/^https?:$/.test(location.protocol)?location.origin:CFG.bridge.replace(/\/$/,"");
+
+/* ======================= radiosondes (SondeHub) ======================= */
+// SondeHub refuses pages opened as file://, so such a page goes through the local bridge.
+const SH=()=>location.protocol==="file:"?`${BR()}/sondehub/`:"https://api.v2.sondehub.org/";
+async function loadSondes(){
+  try{
+    const j=await getJSON(`${SH()}sondes?lat=${CFG.lat.toFixed(3)}&lon=${CFG.lon.toFixed(3)}&distance=${CFG.sondeRange*1000}&last=10800`,"sondes");
+    S.sondes=Object.values(j).filter(s=>s.lat!=null).map(s=>{const t=new Date(s.datetime||s.time_received);
+      return {...s,t,km:dist(CFG.lat,CFG.lon,s.lat,s.lon),az:bearing(CFG.lat,CFG.lon,s.lat,s.lon),
+        state:(Date.now()-t>20*6e4)?"lost":s.alt<1500&&Math.abs(s.vel_v||0)<1?"ground":(s.vel_v||0)>0.5?"up":"down"}});
+    const active=S.sondes.filter(s=>s.state==="up"||s.state==="down").map(s=>s.serial);
+    if(active.length){try{const p=await (await fetch(`${SH()}predictions?vehicles=${active.join(",")}`)).json();
+      S.sondePred={};p.forEach(x=>{let tr=[];try{tr=JSON.parse(x.data)}catch(e){}const L=tr[tr.length-1];S.sondePred[x.vehicle]={tr,land:L?{lat:L.lat,lon:L.lon,t:new Date(L.time*1000)}:null,burst:x.burst_altitude}})}catch(e){}}
+    const first=!S.sondePrimed;S.sondes.forEach(s=>{const show=()=>{setView("sondes");selectSonde(s.serial)};
+      if(s.state==="up")alertPush(`slaunch:${s.serial}`,`Radiosonda ${s.serial} w locie · ${s.type||""} ${s.frequency?(+s.frequency).toFixed(3)+" MHz":""} · ${Math.round(s.km)} km ${Math.round(s.az)}°`,show,{prime:first});
+      const pr=S.sondePred[s.serial];if(pr&&pr.land&&s.state==="down"&&CFG.alertSondeKm>0){const k=dist(CFG.lat,CFG.lon,pr.land.lat,pr.land.lon);
+        if(k<=CFG.alertSondeKm)alertPush(`sland:${s.serial}`,`Radiosonda ${s.serial} wyląduje ok. ${Math.round(k)} km od Ciebie · ${toGrid(pr.land.lat,pr.land.lon,6)} · ${hmU(pr.land.t)} UTC`,show)}});
+    S.sondePrimed=true;
+    renderSondes();if(S.sondeSel)loadSondeTrack(S.sondeSel);if(CFG.layers.sondes)drawMapSoon();
+  }catch(e){if(!S.sondes.length)$("sondeBody").innerHTML=location.protocol==="file:"
+    ?`<tr><td colspan="5" class="empty">Strona jest otwarta jako plik, więc dane SondeHub idą przez mostek, a mostek nie odpowiada.<br><br>Uruchom <code>start-hamdeck.cmd</code>: otworzy HamDeck pod adresem http://localhost:8073/.</td></tr>`
+    :`<tr><td colspan="5" class="empty">Nie udało się pobrać danych z SondeHub (${esc(e.message)}). Kolejna próba za 30 s.</td></tr>`}
+}
+const SONDE_COL={up:"#5bd18b",down:"#ff9f43",ground:"#9fb0c0",lost:"#4b5e72"};
+const SONDE_TXT={up:"wznosi się",down:"opada",ground:"na ziemi",lost:"utracona"};
+// radiosonde icon: the sonde box under a balloon (rising), under a parachute (falling after burst),
+// or lying with its antenna (on the ground / lost). The box sits at the reported position.
+function drawSondeIcon(c,x,y,state,col,s=1){
+  c.save();c.translate(x,y);c.scale(s,s);c.lineWidth=1;c.lineJoin="round";
+  if(state==="up"){
+    c.strokeStyle=col;c.lineWidth=0.9;c.beginPath();c.moveTo(0,-1);c.lineTo(0,-9);c.stroke();c.lineWidth=1;
+    c.beginPath();c.ellipse(0,-14.5,5.2,6.2,0,0,Math.PI*2);c.fillStyle=col;c.fill();c.strokeStyle="#000";c.stroke();
+    c.beginPath();c.moveTo(-1.3,-8.2);c.lineTo(1.3,-8.2);c.lineTo(0,-9.6);c.closePath();c.fillStyle=col;c.fill();
+    c.beginPath();c.ellipse(-1.9,-16.6,1.3,1.8,-0.5,0,Math.PI*2);c.fillStyle="rgba(255,255,255,.55)";c.fill();
+  }else if(state==="down"){
+    c.strokeStyle=col;c.beginPath();c.moveTo(-2.5,-2.5);c.lineTo(-6.2,-9.5);c.moveTo(2.5,-2.5);c.lineTo(6.2,-9.5);c.moveTo(0,-2.5);c.lineTo(0,-9.5);c.stroke();
+    c.beginPath();c.moveTo(-6.8,-9.5);c.quadraticCurveTo(-6.8,-17,0,-17);c.quadraticCurveTo(6.8,-17,6.8,-9.5);
+    c.quadraticCurveTo(4.5,-11,2.3,-9.5);c.quadraticCurveTo(0,-11,-2.3,-9.5);c.quadraticCurveTo(-4.5,-11,-6.8,-9.5);c.closePath();
+    c.fillStyle=col;c.fill();c.strokeStyle="#000";c.stroke();
+  }else{
+    c.strokeStyle=col;c.lineWidth=1.3;c.beginPath();c.moveTo(3,1);c.lineTo(10,2.5);c.stroke();c.lineWidth=1;
+  }
+  c.fillStyle=state==="lost"?"#8a8478":"#ece6d8";c.strokeStyle="#000";c.fillRect(-3.2,-2.6,6.4,5.2);c.strokeRect(-3.2,-2.6,6.4,5.2);
+  c.fillStyle=col;c.fillRect(-1.6,-1,3.2,2); // label window in phase colour
+  c.restore();
+}
+function sondeSvg(state,col){
+  const top=state==="up"?`<line x1="8" y1="10.5" x2="8" y2="7.2" stroke="${col}"/><ellipse cx="8" cy="4.2" rx="3.4" ry="3.9" fill="${col}" stroke="#000" stroke-width=".6"/>`
+    :state==="down"?`<path d="M6 10.5L2.6 6M10 10.5L13.4 6M8 10.5V6" stroke="${col}" stroke-width=".7" fill="none"/><path d="M2 6.2Q2 1.5 8 1.5Q14 1.5 14 6.2Q12 5.2 10 6.2Q8 5.2 6 6.2Q4 5.2 2 6.2Z" fill="${col}" stroke="#000" stroke-width=".6"/>`
+    :`<line x1="11" y1="13" x2="15.5" y2="14" stroke="${col}" stroke-width="1"/>`;
+  return `<svg class="sicon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">${top}<rect x="4.8" y="10.5" width="6.4" height="4.6" fill="${state==="lost"?"#8a8478":"#ece6d8"}" stroke="#000" stroke-width=".6"/><rect x="6.6" y="12" width="2.8" height="1.6" fill="${col}"/></svg>`;
+}
+/* ----- amateur balloons (amateur.sondehub.org): worldwide, last 6 h ----- */
+const HAB_COL="#ff7ad9";
+S.habs=[];S.sondeTab="met";S.habSel=null;S.habTrack=null;
+async function loadHabs(){
+  try{
+    const j=await getJSON(`${SH()}amateur?last=21600`,"habs");
+    const first=!S.habPrimed;
+    S.habs=Object.values(j).filter(p=>p.lat!=null&&p.lon!=null&&Math.abs(p.lat)<=90).map(p=>{const t=new Date(p.datetime||p.time_received),alt=+p.alt||0,age=Date.now()-t;
+      return {call:p.payload_callsign,lat:+p.lat,lon:+p.lon,alt,t,mod:p.modulation||"",freq:p.frequency?+p.frequency:null,comment:p.comment||"",type:p.type||"",
+        days:p.days_aloft??null,launch:p.launch_date||"",vel:p.vel_v??null,uploader:p.uploader_callsign||"",temp:p.temp,
+        km:dist(CFG.lat,CFG.lon,+p.lat,+p.lon),az:bearing(CFG.lat,CFG.lon,+p.lat,+p.lon),
+        state:alt>=1500?((p.vel_v??0)<-2?"down":"up"):(age<60*6e4?"ground":"lost")}});
+    S.habs.forEach(b=>{if(b.km<=CFG.sondeRange)alertPush(`hab:${b.call}`,`Balon amatorski ${b.call} · ${(b.alt/1000).toFixed(1)} km wys. · ${Math.round(b.km)} km ${Math.round(b.az)}° · ${b.mod}${b.freq?" "+b.freq.toFixed(3)+" MHz":""}`,()=>{setView("sondes");setSondeTab("ham");selectHab(b.call)},{prime:first})});
+    S.habPrimed=true;renderSondes();renderHabMini();if(S.habSel)loadHabTrack(S.habSel);if(CFG.layers.habs)drawMapSoon();
+  }catch(e){}
+}
+function setSondeTab(t){S.sondeTab=t;renderSondes()}
+function selectHab(call){const b=S.habs.find(x=>x.call===call);if(!b)return;S.habSel=call;S.habTrack=null;renderSondes();loadHabTrack(call);
+  setDX(b.lat,b.lon,b.call,`balon amatorski · ${b.mod}${b.freq?" "+b.freq.toFixed(3)+" MHz":""}`)}
+async function loadHabTrack(call){
+  try{const j=await (await fetch(`${SH()}amateur/telemetry?payload_callsign=${encodeURIComponent(call)}&duration=1d`)).json();
+    const fr=Object.values(j[call]||{}).sort((a,b)=>a.datetime<b.datetime?-1:1);S.habTrack={call,pts:fr.filter(f=>f.lat!=null).map(f=>[+f.lon,+f.lat])};drawMap()}catch(e){}
+}
+function renderHabs(){
+  $("sondeHead").innerHTML='<tr><th>Znak</th><th class="n">Wys.</th><th>Emisja</th><th class="n">km</th><th class="n">Temu</th></tr>';
+  const list=S.habs.slice().sort((a,b)=>a.km-b.km);
+  S.tabInfo.sondes=`${list.length} balonów · 6 h · cały świat · SondeHub Amateur`;renderTabInfo();
+  if(!list.length){$("sondeBody").innerHTML=`<tr><td colspan="5" class="empty">Brak balonów amatorskich w ostatnich 6 godzinach.</td></tr>`;return}
+  $("sondeBody").innerHTML=list.map(b=>{const tip=`${b.call}${b.type?" · "+b.type:""}\n${b.mod}${b.freq?" · "+b.freq.toFixed(3)+" MHz":""}\nwysokość ${Math.round(b.alt).toLocaleString("pl")} m${b.temp!=null?" · "+b.temp+"°C":""}${b.days!=null?" · "+b.days+" dni w powietrzu":""}\n${fmtD(b.km)} · az ${Math.round(b.az)}° · ${hmU(b.t)} UTC${b.uploader?" · odebrał "+b.uploader:""}${b.comment?"\n"+b.comment:""}`;
+    return `<tr data-hab="${esc(b.call)}" class="${S.habSel===b.call?"sel":""}" title="${esc(tip)}"><td class="cs">${sondeSvg(b.state,HAB_COL)}${esc(b.call)}</td>
+      <td class="n">${(b.alt/1000).toFixed(1)}k</td><td class="d ell">${esc(b.mod.replace(/^Horus Binary/,"Horus"))}</td><td class="n">${Math.round(b.km).toLocaleString("pl")}</td><td class="n d">${ago(b.t.getTime())}</td></tr>`}).join("");
+}
+function renderHabMini(){
+  if(!isShown("habMini"))return;
+  const list=S.habs.slice().sort((a,b)=>a.km-b.km).slice(0,10);$("habMiniT").textContent=`${S.habs.length} · świat`;
+  $("habMini").innerHTML=list.length?list.map(b=>`<div class="mrow" data-hab="${esc(b.call)}">${sondeSvg(b.state,HAB_COL)}<b>${esc(b.call)}</b><span class="n">${(b.alt/1000).toFixed(1)} km</span><span class="n">${Math.round(b.km).toLocaleString("pl")} km</span></div>`).join(""):`<div class="mempty">Brak balonów amatorskich (6 h).</div>`;
+}
+$("sondeTabs").addEventListener("click",e=>{const b=e.target.closest("button[data-st]");if(b)setSondeTab(b.dataset.st)});
+$("sondeBody").addEventListener("click",e=>{const tr=e.target.closest("tr[data-hab]");if(!tr)return;S.habSel===tr.dataset.hab?clearDX():selectHab(tr.dataset.hab)});
+document.addEventListener("click",e=>{const r=e.target.closest(".mrow[data-hab]");if(r){setView("sondes");setSondeTab("ham");selectHab(r.dataset.hab)}});
+function renderSondes(){
+  document.querySelectorAll("#sondeTabs .chip").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.st===S.sondeTab)));
+  $("nMet").textContent=S.sondes.length;$("nHam").textContent=S.habs.length;
+  if(S.sondeTab==="ham"){renderSondeMini();return renderHabs()}
+  $("sondeHead").innerHTML='<tr><th>Seria</th><th class="n">Wys.</th><th class="n">Vv</th><th class="n">km</th><th>Ląd.</th></tr>';
+  renderSondeMini();const list=S.sondes.slice().sort((a,b)=>({up:0,down:0,ground:1,lost:2}[a.state]-{up:0,down:0,ground:1,lost:2}[b.state])||a.km-b.km);
+  const act=list.filter(s=>s.state==="up"||s.state==="down").length;$("tcSondes").textContent=act||(list.length?"·":"");
+  S.tabInfo.sondes=`${list.length} w ${CFG.sondeRange} km · ${act} w locie · SondeHub`;renderTabInfo();
+  if(!list.length){$("sondeBody").innerHTML=`<tr><td colspan="5" class="empty">Brak radiosond w promieniu ${CFG.sondeRange} km w ostatnich 3 godzinach. Starty są zwykle około 23:15 i 11:15 UTC.</td></tr>`;return}
+  $("sondeBody").innerHTML=list.map(s=>{const p=S.sondePred[s.serial],vv=s.vel_v||0,land=p&&p.land?p.land:null;
+    const lt=land?`${toGrid(land.lat,land.lon,6)} · ${fmtD(dist(CFG.lat,CFG.lon,land.lat,land.lon))} ${Math.round(bearing(CFG.lat,CFG.lon,land.lat,land.lon))}° · ${hmU(land.t)} UTC`:(s.state==="ground"?`${toGrid(s.lat,s.lon,6)} (ostatnia pozycja)`:"—");
+    const tip=`${s.serial} · ${s.subtype||s.type||""} · ${s.frequency?(+s.frequency).toFixed(3)+" MHz":""}\n${SONDE_TXT[s.state]} · ${Math.round(s.alt)} m · ${vv.toFixed(1)} m/s${s.temp!=null&&s.temp>-273?" · "+s.temp.toFixed(0)+"°C":""}\n${fmtD(s.km)} · az ${Math.round(s.az)}° · odebrana ${ago(s.t.getTime())} temu\nLądowanie: ${lt}`;
+    return `<tr data-sonde="${esc(s.serial)}" class="${S.sondeSel===s.serial?"sel":""}" title="${esc(tip)}"><td class="cs">${sondeSvg(s.state,SONDE_COL[s.state])}${esc(s.serial)}</td>
+    <td class="n">${(s.alt/1000).toFixed(1)}k</td><td class="n ${vv>0.5?"up":vv<-0.5?"down":"d"}">${vv>0?"+":""}${vv.toFixed(0)}</td>
+    <td class="n">${Math.round(s.km)}</td><td class="d ell">${land?toGrid(land.lat,land.lon,6):s.state==="ground"?"na ziemi":"—"}</td></tr>`}).join("");
+}
+$("sondeBody").addEventListener("click",e=>{const tr=e.target.closest("tr[data-sonde]");if(tr)selectSonde(tr.dataset.sonde)});
+function selectSonde(serial){const s=S.sondes.find(x=>x.serial===serial);if(!s)return;S.sondeSel=serial;S.sondeTrack=null;renderSondes();loadSondeTrack(serial);
+  setDX(s.lat,s.lon,s.serial,`radiosonda ${s.type||""} · ${s.frequency?(+s.frequency).toFixed(3)+" MHz":""}`)}
+async function loadSondeTrack(serial){
+  try{const j=await (await fetch(`${SH()}sondes/telemetry?duration=3h&serial=${encodeURIComponent(serial)}`)).json();
+    const fr=Object.values(j[serial]||{}).sort((a,b)=>a.datetime<b.datetime?-1:1);S.sondeTrack={serial,pts:fr.map(f=>[f.lon,f.lat,f.alt])};drawMap()}catch(e){}
+}
+
+/* ======================= PSK Reporter ======================= */
+// tx = stations that heard me (I am the sender), rx = stations I heard (I am the receiver).
+// History (last 30 min) comes through the bridge, live reports through PSK Reporter's MQTT feed.
+S.psk={tx:new Map(),rx:new Map(),tab:"tx",band:"",live:"off",hist:"",primed:false,best:{tx:0,rx:0}};
+const myCall=()=>(CFG.call||"").toUpperCase().trim();
+const pskOK=()=>{const c=myCall();return c&&c!=="SP0CALL"&&/^[A-Z0-9]{3,10}$/.test(c)};
+function pskAdd(role,r,{fromHistory=false}={}){
+  if(!r.call||!r.f)return;
+  const g=r.loc&&r.loc.length>=4?fromGrid(r.loc.slice(0,6)):null,khz=r.f/1000,b=bandOf(khz);
+  const o={...r,call:r.call.toUpperCase(),role,khz,band:b?b.b:"?",lat:g?g.lat:null,lon:g?g.lon:null};
+  if(g){o.km=dist(CFG.lat,CFG.lon,g.lat,g.lon);o.az=bearing(CFG.lat,CFG.lon,g.lat,g.lon)}
+  const m=S.psk[role],key=o.call+"|"+o.band,prev=m.get(key);if(prev&&prev.t>o.t)return;m.set(key,o);
+  if(role==="tx"&&o.km){
+    const prime=fromHistory||!S.psk.primed,go=()=>{setView("psk");setDX(o.lat,o.lon,o.call,"PSK Reporter")};
+    alertPush(`psktxband:${o.band}:${Math.floor(o.t/36e5)}`,`PSK: słyszą Cię na ${o.band} · ${o.call} · ${fmtD(o.km)} · SNR ${o.snr??"?"} dB`,go,{prime});
+    if(o.km>=3000&&o.km>S.psk.best.tx&&S.psk.best.tx>0&&!prime)alertPush(`pskbest:${o.call}:${o.band}`,`PSK: nowy rekord · słyszy Cię ${o.call} z ${fmtD(o.km)} na ${o.band}`,go);
+  }
+  if(o.km)S.psk.best[role]=Math.max(S.psk.best[role],o.km);
+}
+function pskPrune(){const cut=Date.now()-60*6e4;for(const role of["tx","rx"])for(const [k,v] of S.psk[role])if(v.t<cut)S.psk[role].delete(k)}
+async function loadPskHistory(){
+  if(!pskOK())return renderPSK();
+  for(const role of["tx","rx"]){
+    try{
+      const r=await fetch(`${BR()}/pskr?role=${role}&call=${encodeURIComponent(myCall())}`,{cache:"no-store"});
+      if(!r.ok)throw new Error("HTTP "+r.status);
+      const x=new DOMParser().parseFromString(await r.text(),"text/xml");
+      x.querySelectorAll("receptionReport").forEach(n=>{const A=k=>n.getAttribute(k),tx=role==="tx";
+        pskAdd(role,{call:tx?A("receiverCallsign"):A("senderCallsign"),loc:tx?A("receiverLocator"):A("senderLocator"),f:+A("frequency"),
+          mode:A("mode")||"",snr:A("sNR")!=null?+A("sNR"):null,t:+A("flowStartSeconds")*1000},{fromHistory:true})});
+      S.psk.hist="ok";
+    }catch(e){S.psk.hist="nobridge"}
+  }
+  S.psk.primed=true;pskPrune();renderPSK();drawMapSoon();
+}
+let pskClient=null,pskSubCall="",pskTimer=0;
+function pskConnect(){
+  const call=myCall();
+  if(typeof mqtt==="undefined"){S.psk.live="nolib";return renderPSK()}
+  if(!pskOK()){if(pskClient){pskClient.end(true);pskClient=null}S.psk.live="off";return renderPSK()}
+  if(pskClient&&pskSubCall===call)return;
+  if(pskClient){pskClient.end(true);pskClient=null}
+  pskSubCall=call;S.psk.live="connecting";setStatus("psk",{s:"load"});
+  pskClient=mqtt.connect("wss://mqtt.pskreporter.info:1886",{reconnectPeriod:15000,connectTimeout:20000,clean:true});
+  pskClient.on("connect",()=>{S.psk.live="ok";setStatus("psk",{s:"ok",t:new Date()});
+    pskClient.subscribe([`pskr/filter/v2/+/+/${call}/#`,`pskr/filter/v2/+/+/+/${call}/#`]);renderPSK()});
+  pskClient.on("message",(topic,buf)=>{try{
+    const m=JSON.parse(buf.toString()),tx=(m.sc||"").toUpperCase()===call;
+    pskAdd(tx?"tx":"rx",{call:tx?m.rc:m.sc,loc:tx?m.rl:m.sl,f:+m.f,mode:m.md||"",snr:m.rp,t:(m.t||Date.now()/1000)*1000});
+    setStatus("psk",{s:"ok",t:new Date()});
+    if(!pskTimer)pskTimer=setTimeout(()=>{pskTimer=0;renderPSK();drawMapSoon()},1000);
+  }catch(e){}});
+  pskClient.on("error",e=>{S.psk.live="err";setStatus("psk",{s:"err",msg:e.message});renderPSK()});
+  pskClient.on("offline",()=>{S.psk.live="connecting";renderPSK()});
+}
+function pskList(role){return [...S.psk[role].values()].filter(o=>!S.psk.band||o.band===S.psk.band).sort((a,b)=>b.t-a.t)}
+function renderPSK(){
+  const tx=[...S.psk.tx.values()],rx=[...S.psk.rx.values()];
+  $("pskNtx").textContent=tx.length;$("pskNrx").textContent=rx.length;
+  document.querySelectorAll("#pskTabs .chip").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.psk===S.psk.tab)));
+  const cur=S.psk.tab==="tx"?tx:rx,cnt={};cur.forEach(o=>cnt[o.band]=(cnt[o.band]||0)+1);
+  $("pskBands").innerHTML=`<button type="button" class="chip" data-pband="" aria-pressed="${!S.psk.band}">Wszystkie</button>`+
+    BANDS.filter(b=>cnt[b.b]||S.psk.band===b.b).map(b=>`<button type="button" class="chip" data-pband="${b.b}" aria-pressed="${S.psk.band===b.b}"><span class="bdot" style="background:${b.c}"></span>${b.b} ${cnt[b.b]||0}</button>`).join("");
+  const live={ok:"na żywo: połączono",connecting:"na żywo: łączenie…",err:"na żywo: błąd połączenia",off:"",nolib:"brak biblioteki MQTT"}[S.psk.live]||"";
+  const hist=S.psk.hist==="ok"?"raporty z 30 min przez mostek (co 5 min)":S.psk.hist==="nobridge"?"mostek offline: tylko raporty od otwarcia strony":"";
+  S.tabInfo.psk=pskOK()?`${myCall()} · ${live}`:"ustaw swój znak";renderTabInfo();
+  $("pskHint").textContent=pskOK()?[live,hist,"dane: PSK Reporter (pskreporter.info)"].filter(Boolean).join(" · "):"";
+  const list=pskList(S.psk.tab);
+  if(!pskOK())$("pskBody").innerHTML=`<tr><td colspan="5" class="empty">PSK Reporter potrzebuje Twojego znaku.<br>Wpisz go w <b>Ustaw</b>, a pojawią się stacje, które Cię słyszą i które słyszysz (FT8, FT4, CW przez RBN, WSPR…).</td></tr>`;
+  else if(!list.length)$("pskBody").innerHTML=`<tr><td colspan="5" class="empty">${S.psk.tab==="tx"?"Nikt Cię jeszcze nie zgłosił w ostatniej godzinie. Raporty pojawią się, gdy nadajesz emisją cyfrową, a odbiorniki wysyłają zgłoszenia do PSK Reportera.":"Brak zgłoszeń z Twojego odbiornika. Pojawią się, gdy WSJT-X, JTDX lub inny program wysyła raporty do PSK Reportera z Twoim znakiem."}</td></tr>`;
+  else $("pskBody").innerHTML=list.slice(0,300).map(o=>{const tip=`${o.call} ${o.loc||""}\n${o.role==="tx"?"słyszy Cię":"słyszany przez Ciebie"} · ${o.khz.toFixed(1)} kHz ${o.mode}\nSNR ${o.snr??"?"} dB${o.km?` · ${fmtD(o.km)} · az ${Math.round(o.az)}°`:""} · ${hmU(new Date(o.t))} UTC`;
+    return `<tr data-psk="${esc(o.role+"|"+o.call+"|"+o.band)}" title="${esc(tip)}"><td class="cs"><span class="bdot" style="background:${bandColor(o.band)}"></span>${esc(o.call)}</td><td class="d">${esc(o.band)} ${esc(o.mode)}</td>
+      <td class="n ${o.snr>=0?"up":""}">${o.snr??""}</td><td class="n">${o.km?Math.round(o.km).toLocaleString("pl"):"—"}</td><td class="n d">${ago(o.t)}</td></tr>`}).join("");
+  renderPskMini();
+}
+function renderPskMini(){
+  if(!isShown("pskMini"))return;
+  if(!pskOK()){$("pskMini").innerHTML=`<div class="mempty">Wpisz swój znak w <b>Ustaw</b>.</div>`;$("pskMiniT").textContent="";return}
+  const tx=[...S.psk.tx.values()],rx=[...S.psk.rx.values()],far=a=>a.reduce((m,o)=>o.km&&(!m||o.km>m.km)?o:m,null),ft=far(tx),fr=far(rx),cnt={};tx.forEach(o=>cnt[o.band]=(cnt[o.band]||0)+1);
+  $("pskMiniT").textContent=S.psk.live==="ok"?"na żywo":"60 min";
+  $("pskMini").innerHTML=`<div class="pskline"><span class="dt" style="color:var(--o2)">Słyszą mnie</span><b>${tx.length}</b><span class="dim">${ft?`max ${esc(ft.call)} ${Math.round(ft.km).toLocaleString("pl")} km`:""}</span>
+    <span style="color:var(--o2)">Słyszę</span><b>${rx.length}</b><span class="dim">${fr?`max ${esc(fr.call)} ${Math.round(fr.km).toLocaleString("pl")} km`:""}</span></div>
+    <div class="pskbands">${BANDS.filter(b=>cnt[b.b]).map(b=>`<span style="background:${b.c}">${b.b} ${cnt[b.b]}</span>`).join("")||`<span class="dim" style="padding:0">brak raportów o Tobie</span>`}</div>`;
+}
+$("pskTabs").addEventListener("click",e=>{const b=e.target.closest("button[data-psk]");if(!b)return;S.psk.tab=b.dataset.psk;S.psk.band="";renderPSK()});
+$("pskBands").addEventListener("click",e=>{const b=e.target.closest("button[data-pband]");if(!b)return;S.psk.band=b.dataset.pband;renderPSK()});
+$("pskBody").addEventListener("click",e=>{const tr=e.target.closest("tr[data-psk]");if(!tr)return;const [role,call,band]=tr.dataset.psk.split("|"),o=S.psk[role].get(call+"|"+band);
+  if(o&&o.lat!=null)setDX(o.lat,o.lon,o.call,`PSK · ${o.role==="tx"?"słyszy Cię":"słyszysz"} · ${o.band}`)});
+
+/* ======================= clearing the DX target ======================= */
+function clearDX(){
+  if(!S.dx&&!S.selSpotId&&!S.aprsSel&&!S.sondeSel&&!S.habSel)return;
+  S.dx=null;S.dxWx=null;S.selSpotId=null;S.aprsSel=null;S.sondeSel=null;S.sondeTrack=null;S.habSel=null;S.habTrack=null;
+  ["dxCall","dxGrid","dxLL","dxDist","dxBrg","dxTime","dxSun"].forEach(id=>$(id).textContent="—");$("dxWx").textContent="";$("dxSrc").textContent="kliknij mapę";
+  renderSpots();renderAPRS();renderSondes();drawHeat();renderClocks();drawMap();
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&menu.hidden&&!dlg.open)clearDX()});
+
+/* ======================= map ======================= */
+const cv=$("map"),ctx=cv.getContext("2d");let proj,path,W=0,H=0,dpr=1;
+const PILLS=[["sats","Satelity","var(--lav)"],["beacons","Beacony","var(--blue)"],["muf","MUF","var(--o2)"],["spots","Spoty DX","var(--rose)"],["aprs","APRS","var(--sky)"],
+  ["sondes","Sondy","var(--tan)"],["night","Dzień/noc","var(--gold)"],["paths","Ścieżki","var(--lav)"],["aurora","Zorza","var(--good)"],["grid","Lokatory","var(--o1)"],["psk","PSK","#a6d86b"],["habs","Balony","#ff7ad9"],["labels","Nazwy","var(--fg)"]];
+const PROJS=[["eq","Płaska"],["robinson","Equal Earth"],["az","Azymutalna"],["ortho","Globus"],["local","Okolica"]];
+const localR=()=>Math.max(CFG.aprsRange,CFG.sondeRange)*1.08;
+function renderMapTools(){
+  $("modes").innerHTML=PROJS.map(([k,l])=>`<button type="button" data-proj="${k}" aria-pressed="${CFG.proj===k}">${l}</button>`).join("");
+  $("layerPills").innerHTML=PILLS.map(([k,l,c])=>`<button type="button" class="lp" data-layer="${k}" aria-pressed="${!!CFG.layers[k]}" style="background:${c}">${l}</button>`).join("");
+  $("bandLegend").innerHTML=BANDS.filter(b=>b.b!=="2m").map(b=>`<button type="button" data-band="${b.b}" aria-pressed="${!CFG.bands.length||CFG.bands.includes(b.b)}" style="background:${b.c}" title="${b.b}: pokaż tylko to pasmo, kliknij ponownie, by pokazać wszystkie">${b.b.toUpperCase()}</button>`).join("");
+  $("mDe").textContent=fmtLL(CFG.lat,CFG.lon);
+  $("navLocal").setAttribute("aria-pressed",String(CFG.proj==="local"));
+  $("mSub").textContent=CFG.proj==="local"?`okolica · promień ${fmtD(localR())}`:"czas rzeczywisty · aktywne stacje";
+}
+$("modes").addEventListener("click",e=>{const b=e.target.closest("button[data-proj]");if(!b)return;CFG.proj=b.dataset.proj;save();renderMapTools();setupProj();resetZoom();drawMap()});
+$("layerPills").addEventListener("click",e=>{const b=e.target.closest("button[data-layer]");if(!b)return;const k=b.dataset.layer;CFG.layers[k]=!CFG.layers[k];
+  if(k==="aurora"&&CFG.layers[k]&&!S.aurora)loadAurora();if(k==="muf"&&CFG.layers[k]&&!S.muf)loadMuf();save();renderMapTools();drawMap()});
+$("bandLegend").addEventListener("click",e=>{const b=e.target.closest("button[data-band]");if(!b)return;const k=b.dataset.band;
+  CFG.bands=(CFG.bands.length===1&&CFG.bands[0]===k)?[]:[k];save();renderMapTools();renderFilters();renderSpots();drawMap()});
+function setupProj(){
+  const r=cv.getBoundingClientRect();dpr=window.devicePixelRatio||1;W=Math.max(10,r.width);H=Math.max(10,r.height);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  const sph={type:"Sphere"},pd=6;
+  if(CFG.proj==="az")proj=d3.geoAzimuthalEquidistant().rotate([-CFG.lon,-CFG.lat]).clipAngle(179.9).fitExtent([[pd,pd],[W-pd,H-pd]],sph);
+  else if(CFG.proj==="ortho")proj=d3.geoOrthographic().rotate([-CFG.lon,-CFG.lat*0.6]).clipAngle(90).fitExtent([[pd,pd],[W-pd,H-pd]],sph);
+  else if(CFG.proj==="local")proj=d3.geoAzimuthalEquidistant().rotate([-CFG.lon,-CFG.lat]).clipAngle(90).fitExtent([[pd,pd],[W-pd,H-pd]],d3.geoCircle().center([CFG.lon,CFG.lat]).radius(localR()/RE*R2D)());
+  else if(CFG.proj==="robinson")proj=d3.geoEqualEarth().rotate([-CFG.lon*0,0]).fitExtent([[pd,pd],[W-pd,H-pd]],sph);
+  else{proj=d3.geoEquirectangular().fitExtent([[0,0],[W,H]],sph);
+    // equirectangular: fill the box (stretch slightly if aspect differs)
+    const s=Math.max(W/(2*Math.PI),H/Math.PI);proj.scale(s).translate([W/2,H/2]);}
+  zBase={s:proj.scale(),t:proj.translate()};proj.clipExtent([[0,0],[W,H]]);
+  zoomer.extent([[0,0],[W,H]]).translateExtent([[0,0],[W,H]]);applyZoom();
+  path=d3.geoPath(proj,ctx);
+}
+/* zoom & pan: screen-space transform applied on top of the base projection */
+let zBase=null,zT=d3.zoomIdentity,zRaf=0;
+const zoomer=d3.zoom().scaleExtent([1,60]).clickDistance(4).on("zoom",e=>{zT=e.transform;applyZoom();
+  if(!zRaf)zRaf=requestAnimationFrame(()=>{zRaf=0;drawMap()})});
+function applyZoom(){if(!proj||!zBase)return;proj.scale(zBase.s*zT.k).translate([zBase.t[0]*zT.k+zT.x,zBase.t[1]*zT.k+zT.y])}
+d3.select(cv).call(zoomer).on("dblclick.zoom",null);
+const zsel=()=>d3.select(cv).transition().duration(250);
+function resetZoom(){zT=d3.zoomIdentity;d3.select(cv).call(zoomer.transform,d3.zoomIdentity)}
+$("zIn").addEventListener("click",()=>zsel().call(zoomer.scaleBy,1.8));
+$("zOut").addEventListener("click",()=>zsel().call(zoomer.scaleBy,1/1.8));
+$("zReset").addEventListener("click",()=>zsel().call(zoomer.transform,d3.zoomIdentity));
+let mapTimer=null;function drawMapSoon(){clearTimeout(mapTimer);mapTimer=setTimeout(drawMap,50)}
+function drawMap(){
+  if(!proj||!S.world)return;
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const now=new Date(),sun=sunPos(now),moon=moonPos(now),LBL=[];
+  const P=(lon,lat)=>{const p=proj([lon,lat]);if(!p)return null;
+    if(CFG.proj==="ortho"){const r=proj.rotate();if(d3.geoDistance([lon,lat],[-r[0],-r[1]])>Math.PI/2)return null}return p};
+  // ocean
+  ctx.beginPath();path({type:"Sphere"});ctx.fillStyle="#0c1a27";ctx.fill();
+  // graticule
+  ctx.beginPath();path(d3.geoGraticule10());ctx.strokeStyle="rgba(86,205,242,.07)";ctx.lineWidth=.6;ctx.stroke();
+  // land
+  ctx.beginPath();path(S.world.land);ctx.fillStyle="#1b2c3c";ctx.fill();
+  ctx.beginPath();path(S.world.borders);ctx.strokeStyle="rgba(127,147,168,.28)";ctx.lineWidth=.5;ctx.stroke();
+  ctx.beginPath();path(S.world.land);ctx.strokeStyle="#2d4258";ctx.lineWidth=.7;ctx.stroke();
+  // maidenhead fields
+  if(CFG.layers.grid){
+    const lines=[];for(let lo=-180;lo<=180;lo+=20)lines.push([[lo,-90],[lo,0],[lo,90]]);for(let la=-90;la<=90;la+=10)lines.push(d3.range(-180,181,5).map(lo=>[lo,la]));
+    ctx.beginPath();path({type:"MultiLineString",coordinates:lines});ctx.strokeStyle="rgba(255,181,71,.25)";ctx.lineWidth=.7;ctx.stroke();
+    ctx.fillStyle="rgba(255,181,71,.45)";ctx.font="600 10px 'JetBrains Mono',monospace";ctx.textAlign="center";
+    for(let lo=-170;lo<180;lo+=20)for(let la=-85;la<90;la+=10){const p=P(lo,la);if(p)ctx.fillText(toGrid(la,lo,2).slice(0,2),p[0],p[1]+3)}
+  }
+  // aurora
+  if(CFG.layers.aurora&&S.aurora){
+    S.aurora.forEach(([lo,la,v])=>{const p=P(norm180(lo),la);if(!p)return;ctx.fillStyle=`rgba(80,255,150,${Math.min(.55,v/40)})`;ctx.fillRect(p[0]-1.5,p[1]-1.5,3,3)});
+  }
+  // night & twilight (circle centred on anti-solar point)
+  const anti=[norm180(sun.lon+180),-sun.lat];
+  if(CFG.layers.night){
+    [[90+0.833,.34],[96,.2],[102,.18],[108,.18]].forEach(([r,a])=>{ctx.beginPath();path(d3.geoCircle().center(anti).radius(180-r).precision(1)());ctx.fillStyle=`rgba(0,3,8,${a})`;ctx.fill()});
+    ctx.beginPath();path(d3.geoCircle().center(anti).radius(90).precision(1)());ctx.strokeStyle="rgba(255,210,120,.35)";ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.stroke();ctx.setLineDash([]);
+  }
+  // MUF contours (KC2G, MHz)
+  if(CFG.layers.muf&&S.muf){
+    const lv=S.muf.map(f=>+f.properties["level-value"]||0),lo=Math.min(...lv),hi=Math.max(...lv),col=d3.scaleLinear().domain([lo,(lo+hi)/2,hi]).range(["#3f9c8a","#9fd36a","#ffe066"]);
+    ctx.font="600 10px 'JetBrains Mono',monospace";ctx.textAlign="center";
+    S.muf.forEach(f=>{const v=+f.properties["level-value"]||0,c=col(v);
+      ctx.beginPath();path(f);ctx.strokeStyle=c;ctx.globalAlpha=.75;ctx.lineWidth=1.1;ctx.stroke();ctx.globalAlpha=1;
+      const lines=f.geometry.type==="LineString"?[f.geometry.coordinates]:f.geometry.coordinates;
+      lines.forEach(L=>{if(L.length<12)return;for(let k=Math.floor(L.length/2);k<L.length;k+=Math.max(40,Math.floor(L.length/2))){const p=P(L[k][0],L[k][1]);if(!p)continue;
+        const t=v.toFixed(0);ctx.fillStyle="rgba(4,16,28,.85)";ctx.fillRect(p[0]-8,p[1]-6,16,12);ctx.fillStyle=c;ctx.fillText(t,p[0],p[1]+3.5)}})});
+  }
+  // spots
+  const fs=CFG.layers.spots?filteredSpots().filter(s=>s.dx_latitude!=null&&(CFG.proj!=="local"||s.km<localR())):[];
+  if(CFG.layers.paths){ctx.lineWidth=.8;fs.forEach(s=>{if(s.de_latitude==null)return;ctx.beginPath();path({type:"LineString",coordinates:[[s.de_longitude,s.de_latitude],[s.dx_longitude,s.dx_latitude]]});ctx.strokeStyle=bandColor(s.band)+"55";ctx.stroke()})}
+  S.spotPts=[];
+  fs.forEach(s=>{const p=P(s.dx_longitude,s.dx_latitude);if(!p)return;S.spotPts.push([p,s]);
+    ctx.beginPath();ctx.arc(p[0],p[1],s.id===S.selSpotId?5:3.2,0,7);ctx.fillStyle=bandColor(s.band);ctx.fill();ctx.strokeStyle="rgba(5,10,16,.8)";ctx.lineWidth=1;ctx.stroke();
+    if(CFG.layers.labels||s.id===S.selSpotId)LBL.push({x:p[0],y:p[1],r:4,t:s.dx_call,c:bandColor(s.band),pr:s.id===S.selSpotId?9:1,k:s.time})});
+  // beacons
+  S.bcnPts=[];
+  if(CFG.layers.beacons){const bn=beaconsNow(now),active=new Map(bn.list.map(x=>[x.bc[0],x.b]));
+    BEACONS.forEach(b=>{const p=P(b[3],b[2]);if(!p)return;const on=active.get(b[0]);S.bcnPts.push([p,b,on]);
+      ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(Math.PI/4);ctx.fillStyle=on?bandColor(on):"rgba(220,230,240,.35)";const z=on?4.5:3;ctx.fillRect(-z,-z,2*z,2*z);ctx.restore();
+      if(on){ctx.fillStyle=bandColor(on);ctx.font="600 9.5px 'JetBrains Mono',monospace";ctx.textAlign="left";ctx.fillText(b[0],p[0]+7,p[1]+3)}})}
+  // satellites
+  S.satPts=[];
+  if(CFG.layers.sats&&S.sats.length){S.sats.forEach(s=>{const c=s.cur;if(!c)return;const p=P(c.lon,c.lat);
+      const sel=CFG.sat===s.name;
+      if(sel){const fp=Math.acos(RE/(RE+c.h))*R2D;ctx.beginPath();path(d3.geoCircle().center([c.lon,c.lat]).radius(fp)());ctx.fillStyle="rgba(255,122,217,.08)";ctx.fill();ctx.strokeStyle="rgba(255,122,217,.6)";ctx.lineWidth=1;ctx.stroke();
+        // ground track next 90 min
+        const tr=[];for(let t=-10;t<=90;t+=1){const l=satLook(s.rec,new Date(now.getTime()+t*6e4));if(l)tr.push([l.lon,l.lat])}
+        ctx.beginPath();path({type:"LineString",coordinates:tr});ctx.strokeStyle="rgba(255,122,217,.45)";ctx.setLineDash([2,3]);ctx.stroke();ctx.setLineDash([])}
+      if(!p)return;S.satPts.push([p,s]);
+      ctx.beginPath();ctx.arc(p[0],p[1],sel?4.5:3,0,7);ctx.fillStyle=c.el>0?"#ff7ad9":"rgba(255,122,217,.6)";ctx.fill();
+      if(sel||c.el>0){ctx.fillStyle="#ff9ee5";ctx.font="600 10px 'JetBrains Mono',monospace";ctx.textAlign="left";ctx.fillText(s.name,p[0]+7,p[1]-5)}})}
+  // local range rings
+  if(CFG.proj==="local"){const step=localR()>400?100:localR()>150?50:20;ctx.font="500 10px 'JetBrains Mono',monospace";ctx.textAlign="left";
+    for(let km=step;km<localR();km+=step){ctx.beginPath();path(d3.geoCircle().center([CFG.lon,CFG.lat]).radius(km/RE*R2D).precision(2)());ctx.strokeStyle="rgba(255,181,71,.13)";ctx.lineWidth=1;ctx.stroke();
+      const p=P(CFG.lon,CFG.lat+km/111.2);if(p){ctx.fillStyle="rgba(255,181,71,.5)";ctx.fillText(fmtD(km),p[0]+3,p[1]-3)}}}
+  // APRS
+  S.aprsPts=[];
+  if(CFG.layers.aprs&&S.aprs.size){const list=aprsList();
+    list.forEach(a=>{if(a.track.length>1&&a.cat==="mobile"){ctx.beginPath();path({type:"LineString",coordinates:a.track.map(t=>[t[0],t[1]])});ctx.strokeStyle=APRS_CAT[a.cat][0]+"66";ctx.lineWidth=1.2;ctx.stroke()}});
+    list.forEach(a=>{const p=P(a.lon,a.lat);if(!p)return;S.aprsPts.push([p,a]);const c=APRS_CAT[a.cat][0],sel=S.aprsSel===a.name,fresh=Date.now()-a.t<5*6e4;
+      ctx.globalAlpha=fresh?1:.6;
+      const sz=sel?24:(CFG.proj==="local"||zT.k>=3?18:13);
+      if(sel){ctx.beginPath();ctx.arc(p[0],p[1],sz/2+3,0,7);ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.stroke()}
+      if(!symDraw(ctx,a.tbl,a.code,p[0],p[1],sz)){
+        if(a.cat==="digi"){ctx.beginPath();ctx.moveTo(p[0],p[1]-5);ctx.lineTo(p[0]+4.5,p[1]+3.5);ctx.lineTo(p[0]-4.5,p[1]+3.5);ctx.closePath();ctx.fillStyle=c;ctx.fill()}
+        else{ctx.beginPath();ctx.arc(p[0],p[1],sel?5:3.4,0,7);ctx.fillStyle=c;ctx.fill()}}
+      if(a.course!=null&&a.speed>3){ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(p[0]+Math.sin(a.course*D2R)*11,p[1]-Math.cos(a.course*D2R)*11);ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke()}
+      if(CFG.layers.labels||sel)LBL.push({x:p[0],y:p[1],r:sz/2,t:a.name,c,pr:sel?9:3,k:a.t/1000});
+      ctx.globalAlpha=1})}
+  // radiosondes
+  S.sondePts=[];
+  if(CFG.layers.sondes&&S.sondes.length){
+    const sel=S.sondes.find(s=>s.serial===S.sondeSel);
+    if(sel&&S.sondeTrack&&S.sondeTrack.serial===sel.serial&&S.sondeTrack.pts.length>1){ctx.beginPath();path({type:"LineString",coordinates:S.sondeTrack.pts.map(x=>[x[0],x[1]])});ctx.strokeStyle="rgba(91,209,139,.8)";ctx.lineWidth=1.6;ctx.stroke()}
+    S.sondes.forEach(s=>{const pr=S.sondePred[s.serial];if(!pr||!pr.land||(s.state!=="up"&&s.state!=="down"))return;
+      if(pr.tr.length>1){ctx.beginPath();path({type:"LineString",coordinates:pr.tr.map(x=>[x.lon,x.lat])});ctx.strokeStyle=s.serial===S.sondeSel?"rgba(255,159,67,.85)":"rgba(255,159,67,.35)";ctx.lineWidth=1.2;ctx.setLineDash([4,3]);ctx.stroke();ctx.setLineDash([])}
+      const q=P(pr.land.lon,pr.land.lat);if(q){ctx.strokeStyle="#ff9f43";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q[0]-4,q[1]-4);ctx.lineTo(q[0]+4,q[1]+4);ctx.moveTo(q[0]+4,q[1]-4);ctx.lineTo(q[0]-4,q[1]+4);ctx.stroke()}});
+    S.sondes.forEach(s=>{const p=P(s.lon,s.lat);if(!p)return;const c=SONDE_COL[s.state],isSel=s.serial===S.sondeSel,air=s.state==="up"||s.state==="down",sc=isSel?1.6:(CFG.proj==="local"||zT.k>=3?1.35:1.1);
+      S.sondePts.push([[p[0],p[1]-(air?6*sc:0)],s]);
+      if(isSel){ctx.beginPath();ctx.arc(p[0],p[1],7,0,7);ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.stroke()}
+      drawSondeIcon(ctx,p[0],p[1],s.state,c,sc);
+      if(CFG.layers.labels||isSel)LBL.push({x:p[0],y:p[1]-(air?8*sc:0),r:air?7*sc:6,t:`${s.serial} ${(s.alt/1000).toFixed(1)}km${s.state==="up"?"↑":s.state==="down"?"↓":""}`,c,pr:isSel?9:4,k:s.t/1000})})}
+  // amateur balloons (pink), with the selected one's track
+  S.habPts=[];
+  if(CFG.layers.habs&&S.habs.length){
+    if(S.habSel&&S.habTrack&&S.habTrack.call===S.habSel&&S.habTrack.pts.length>1){ctx.beginPath();path({type:"LineString",coordinates:S.habTrack.pts});ctx.strokeStyle="rgba(255,122,217,.8)";ctx.lineWidth=1.6;ctx.setLineDash([5,3]);ctx.stroke();ctx.setLineDash([])}
+    S.habs.forEach(b=>{if(CFG.proj==="local"&&b.km>localR())return;const p=P(b.lon,b.lat);if(!p)return;const sel=S.habSel===b.call,air=b.state==="up"||b.state==="down",sc=sel?1.6:(CFG.proj==="local"||zT.k>=3?1.35:1.1);
+      S.habPts.push([[p[0],p[1]-(air?6*sc:0)],b]);
+      if(sel){ctx.beginPath();ctx.arc(p[0],p[1],7,0,7);ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.stroke()}
+      ctx.globalAlpha=b.state==="lost"?.55:1;drawSondeIcon(ctx,p[0],p[1],b.state,HAB_COL,sc);ctx.globalAlpha=1;
+      if(CFG.layers.labels||sel)LBL.push({x:p[0],y:p[1]-(air?8*sc:0),r:air?7*sc:6,t:`${b.call} ${(b.alt/1000).toFixed(1)}km`,c:HAB_COL,pr:sel?9:4,k:b.t/1000})});
+  }
+  // PSK Reporter: filled dots = stations hearing me, rings = stations I hear
+  S.pskPts=[];
+  if(CFG.layers.psk&&pskOK()){
+    const all=[...S.psk.tx.values(),...S.psk.rx.values()].filter(o=>o.lat!=null&&(!S.psk.band||o.band===S.psk.band));
+    all.forEach(o=>{ctx.beginPath();path({type:"LineString",coordinates:[[CFG.lon,CFG.lat],[o.lon,o.lat]]});ctx.strokeStyle=bandColor(o.band)+(o.role==="tx"?"66":"40");ctx.lineWidth=1;
+      if(o.role==="rx")ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([])});
+    all.forEach(o=>{const p=P(o.lon,o.lat);if(!p)return;S.pskPts.push([p,o]);ctx.beginPath();ctx.arc(p[0],p[1],3.6,0,7);
+      if(o.role==="tx"){ctx.fillStyle=bandColor(o.band);ctx.fill();ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.stroke()}else{ctx.strokeStyle=bandColor(o.band);ctx.lineWidth=1.8;ctx.stroke()}
+      if(CFG.layers.labels)LBL.push({x:p[0],y:p[1],r:4,t:o.call,c:bandColor(o.band),pr:2,k:o.t/1000})});
+  }
+  $("clearDx").hidden=!S.dx;
+  // DE -> DX path
+  if(S.dx){
+    ctx.beginPath();path({type:"LineString",coordinates:[[CFG.lon,CFG.lat],[S.dx.lon,S.dx.lat]]});ctx.strokeStyle="#7fd4ff";ctx.lineWidth=2;ctx.stroke();
+    // long path (dashed): go through antipode
+    const ap=[norm180(S.dx.lon+180),-S.dx.lat],apDE=[norm180(CFG.lon+180),-CFG.lat];
+    ctx.beginPath();path({type:"LineString",coordinates:[[S.dx.lon,S.dx.lat],apDE]});path({type:"LineString",coordinates:[apDE,[CFG.lon,CFG.lat]].reverse()});
+    ctx.strokeStyle="rgba(86,205,242,.28)";ctx.lineWidth=1.2;ctx.setLineDash([6,5]);ctx.stroke();ctx.setLineDash([]);
+    S.dxP=P(S.dx.lon,S.dx.lat);
+  }
+  // azimuthal: bearing ring
+  if(CFG.proj==="az"){const c=proj([CFG.lon,CFG.lat]),r=Math.min(W,H)/2-8;ctx.font="600 10px 'JetBrains Mono',monospace";ctx.fillStyle="rgba(255,181,71,.65)";ctx.textAlign="center";
+    for(let a=0;a<360;a+=30){const x=c[0]+Math.sin(a*D2R)*(r-10),y=c[1]-Math.cos(a*D2R)*(r-10);ctx.fillText(a===0?"N":a+"°",x,y+3)}
+    [5000,10000,15000].forEach(km=>{ctx.beginPath();path(d3.geoCircle().center([CFG.lon,CFG.lat]).radius(km/RE*R2D)());ctx.strokeStyle="rgba(255,181,71,.12)";ctx.lineWidth=1;ctx.stroke()})}
+  const hl=drawLabels(LBL);
+  if(S.dx&&S.dxP&&!hl){ctx.beginPath();ctx.arc(S.dxP[0],S.dxP[1],4.5,0,7);ctx.fillStyle="#7fd4ff";ctx.fill();ctx.strokeStyle="#000";ctx.lineWidth=1.2;ctx.stroke()}
+  // sun & moon
+  let p=P(sun.lon,sun.lat);if(p){const g=ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],16);g.addColorStop(0,"rgba(255,233,168,.9)");g.addColorStop(.35,"rgba(255,200,90,.35)");g.addColorStop(1,"rgba(255,200,90,0)");ctx.fillStyle=g;ctx.beginPath();ctx.arc(p[0],p[1],16,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(p[0],p[1],5,0,7);ctx.fillStyle="#ffe9a8";ctx.fill()}
+  p=P(moon.lon,moon.lat);if(p){ctx.beginPath();ctx.arc(p[0],p[1],5,0,7);ctx.fillStyle="#cfd8e3";ctx.fill();ctx.strokeStyle="#0a1017";ctx.lineWidth=1.5;ctx.stroke()}
+  // DE
+  p=P(CFG.lon,CFG.lat);if(p){ctx.beginPath();ctx.arc(p[0],p[1],5,0,7);ctx.fillStyle="#ff9933";ctx.fill();ctx.strokeStyle="#000";ctx.lineWidth=1.5;ctx.stroke()}
+  // outline
+  ctx.beginPath();path({type:"Sphere"});ctx.strokeStyle="#2a3d52";ctx.lineWidth=1;ctx.stroke();
+  const up=S.sats.filter(s=>s.cur&&s.cur.el>0).length;
+  $("mCount").innerHTML=`Saty: <b>${CFG.layers.sats?S.satPts.length:0}</b>${up?` (${up} nad horyz.)`:""} · Beacony: <b>${S.bcnPts.length}</b><br>DX: <b>${S.spotPts.length}</b> · APRS: <b>${S.aprsPts.length}</b> · Sondy: <b>${S.sondePts.length}</b>`;
+}
+// station names next to map points: highest priority first, newest first; a name that would
+// overlap one already drawn is skipped (zooming in makes room for more)
+function drawLabels(list){
+  if(!list.length)return false;
+  // the selected target's own label is highlighted instead of drawing its name a second time
+  const tl=S.dx?S.dx.label:null;let hlDone=false;
+  list.forEach(L=>{L.hl=!!tl&&(L.t===tl||L.t.startsWith(tl+" "));if(L.hl)L.pr=10});
+  list.sort((a,b)=>b.pr-a.pr||b.k-a.k);
+  ctx.font="600 10px 'JetBrains Mono',monospace";ctx.textBaseline="middle";ctx.textAlign="left";ctx.lineJoin="round";
+  const cell=48,grid=new Map(),boxes=[];
+  const hit=(x0,y0,x1,y1)=>{for(let gx=Math.floor(x0/cell);gx<=Math.floor(x1/cell);gx++)for(let gy=Math.floor(y0/cell);gy<=Math.floor(y1/cell);gy++){
+      const b=grid.get(gx+","+gy);if(b)for(const r of b)if(x0<r[2]&&x1>r[0]&&y0<r[3]&&y1>r[1])return true}return false};
+  const add=r=>{for(let gx=Math.floor(r[0]/cell);gx<=Math.floor(r[2]/cell);gx++)for(let gy=Math.floor(r[1]/cell);gy<=Math.floor(r[3]/cell);gy++){
+      const k=gx+","+gy;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(r)}};
+  let n=0;const max=Math.round(W*H/2500); // keep the map readable
+  for(const L of list){
+    if(n>=max&&L.pr<9)break;
+    const w=ctx.measureText(L.t).width,hh=11,g=L.r+3;
+    const opts=[[L.x+g,L.y-hh/2],[L.x-g-w,L.y-hh/2],[L.x-w/2,L.y-g-hh],[L.x-w/2,L.y+g]];
+    for(const [x,y] of opts){const r=[x-1,y-1,x+w+1,y+hh+1];
+      if(r[0]<2||r[2]>W-2||r[1]<2||r[3]>H-2)continue;
+      if(L.pr<9&&hit(...r))continue;
+      add(r);n++;
+      if(L.hl){ctx.fillStyle="#7fd4ff";ctx.beginPath();ctx.roundRect?ctx.roundRect(x-3,y-1,w+6,hh+2,3):ctx.rect(x-3,y-1,w+6,hh+2);ctx.fill();ctx.fillStyle="#000";ctx.fillText(L.t,x,y+hh/2);hlDone=true}
+      else{ctx.strokeStyle="rgba(0,0,0,.85)";ctx.lineWidth=3;ctx.strokeText(L.t,x,y+hh/2);ctx.fillStyle=L.c;ctx.fillText(L.t,x,y+hh/2)}
+      break}
+  }
+  ctx.textBaseline="alphabetic";
+  return hlDone;
+}
+function marker(p,col,label){
+  ctx.beginPath();ctx.arc(p[0],p[1],9,0,7);ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.stroke();
+  ctx.beginPath();ctx.arc(p[0],p[1],3.5,0,7);ctx.fillStyle=col;ctx.fill();
+  ctx.font="700 14px Antonio,'Arial Narrow',sans-serif";ctx.textAlign="left";const w=ctx.measureText(label).width;
+  const x=Math.min(p[0]+13,W-w-8),y=Math.max(p[1]-8,14);
+  ctx.fillStyle="rgba(0,0,0,.85)";ctx.fillRect(x-4,y-11,w+8,15);ctx.fillStyle=col;ctx.fillText(label,x,y);
+}
+function nearest(mx,my){
+  let best=null,bd=10;
+  const chk=(arr,kind)=>(arr||[]).forEach(([p,o,x])=>{const d=Math.hypot(p[0]-mx,p[1]-my);if(d<bd){bd=d;best={kind,o,x}}});
+  chk(S.spotPts,"spot");chk(S.bcnPts,"bcn");chk(S.satPts,"sat");chk(S.aprsPts,"aprs");chk(S.sondePts,"sonde");chk(S.pskPts,"psk");chk(S.habPts,"hab");return best;
+}
+cv.addEventListener("mousemove",e=>{
+  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,ll=proj&&proj.invert([mx,my]);
+  if(ll&&isFinite(ll[0])&&isFinite(ll[1])&&Math.abs(ll[1])<=90){const km=dist(CFG.lat,CFG.lon,ll[1],ll[0]);
+    $("cursorinfo").textContent=`${toGrid(ll[1],ll[0],6)} · ${fmtLL(ll[1],ll[0])} · ${fmtD(km)} · ${bearing(CFG.lat,CFG.lon,ll[1],ll[0]).toFixed(0)}°`}
+  const n=nearest(mx,my),tip=$("tip");
+  if(!n){tip.hidden=true;cv.style.cursor="crosshair";return}
+  cv.style.cursor="pointer";let h="";
+  if(n.kind==="spot"){const s=n.o;h=`<b>${esc(s.dx_call)}</b> ${esc(s.dx_country||"")}<br>${s.khz.toFixed(1)} kHz ${esc(s.mode||"")} · ${esc(s.source)}<br><span class="dim">de ${esc(s.de_call||"?")} · ${hmU(new Date(s.time*1000))} UTC${s.km?` · ${fmtD(s.km)}`:""}</span>`}
+  if(n.kind==="bcn"){const b=n.o;h=`<b>${b[0]}</b> ${b[1]}<br>${n.x?`nadaje teraz na ${n.x}`:"beacon NCDXF/IARU"}<br><span class="dim">${fmtD(dist(CFG.lat,CFG.lon,b[2],b[3]))} · ${bearing(CFG.lat,CFG.lon,b[2],b[3]).toFixed(0)}°</span>`}
+  if(n.kind==="sat"){const s=n.o,c=s.cur;h=`<b>${esc(s.name)}</b> ${Math.round(c.h)} km<br>az ${c.az.toFixed(0)}° · el ${c.el.toFixed(1)}°<br><span class="dim">${s.pass?`AOS ${hmU(s.pass.aos)} · max ${Math.round(s.pass.maxEl)}°`:""}</span>`}
+  if(n.kind==="aprs"){const a=n.o;h=`<b>${esc(a.name)}</b> ${esc(a.desc)}${a.isObj?` · obiekt od ${esc(a.src)}`:""}<br>${fmtD(a.km)} · ${Math.round(a.az)}°${a.speed>1?` · ${Math.round(a.speed)} km/h`:""}${a.alt!=null?` · ${Math.round(a.alt)} m`:""}<br><span class="dim">${esc((a.comment||"").slice(0,60))}</span><br><span class="dim">${ago(a.t)} temu${a.via?" · via "+esc(a.via):""}</span>`}
+  if(n.kind==="sonde"){const s=n.o,pr=S.sondePred[s.serial];h=`<b>${esc(s.serial)}</b> ${esc(s.subtype||s.type||"")} · ${s.frequency?(+s.frequency).toFixed(3)+" MHz":""}<br>${Math.round(s.alt).toLocaleString("pl")} m · ${(s.vel_v||0).toFixed(1)} m/s · ${SONDE_TXT[s.state]}<br><span class="dim">${fmtD(s.km)} · ${Math.round(s.az)}° · ${ago(s.t.getTime())} temu${pr&&pr.land?` · lądowanie ${hmU(pr.land.t)}`:""}</span>`}
+  if(n.kind==="hab"){const b=n.o;h=`<b style="color:#ff7ad9">${esc(b.call)}</b> balon amatorski${b.type?" · "+esc(b.type):""}<br>${Math.round(b.alt).toLocaleString("pl")} m · ${esc(b.mod)}${b.freq?" "+b.freq.toFixed(3)+" MHz":""}<br><span class="dim">${fmtD(b.km)} · ${Math.round(b.az)}° · ${ago(b.t.getTime())} temu${b.days!=null?" · "+b.days+" dni w locie":""}</span>`}
+  if(n.kind==="psk"){const o=n.o;h=`<b>${esc(o.call)}</b> ${o.role==="tx"?"słyszy Cię":"słyszysz go"} · ${esc(o.loc||"")}<br>${o.khz.toFixed(1)} kHz ${esc(o.mode)} · SNR ${o.snr??"?"} dB<br><span class="dim">${o.km?fmtD(o.km)+" · ":""}${ago(o.t)} temu</span>`}
+  tip.innerHTML=h;tip.hidden=false;
+  const tw=tip.offsetWidth,th=tip.offsetHeight;tip.style.left=Math.min(mx+14,W-tw-6)+"px";tip.style.top=Math.max(6,Math.min(my+14,H-th-6))+"px";
+});
+cv.addEventListener("mouseleave",()=>{$("tip").hidden=true});
+cv.addEventListener("click",e=>{
+  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,n=nearest(mx,my);
+  // clicking the selected object again, or empty map, removes the target
+  const same=lbl=>S.dx&&S.dx.label===lbl;
+  if(n&&n.kind==="spot")return S.selSpotId===n.o.id?clearDX():selectSpot(n.o);
+  if(n&&n.kind==="bcn")return same(n.o[0])?clearDX():setDX(n.o[2],n.o[3],n.o[0],"beacon NCDXF");
+  if(n&&n.kind==="sat"){CFG.sat=CFG.sat===n.o.name?"":n.o.name;save();updateSats();return drawMap()}
+  if(n&&n.kind==="aprs"){if(S.aprsSel===n.o.name)return clearDX();setView("aprs");return selectAPRS(n.o.name)}
+  if(n&&n.kind==="sonde"){if(S.sondeSel===n.o.serial)return clearDX();setView("sondes");return selectSonde(n.o.serial)}
+  if(n&&n.kind==="hab"){if(S.habSel===n.o.call)return clearDX();setView("sondes");setSondeTab("ham");return selectHab(n.o.call)}
+  if(n&&n.kind==="psk")return same(n.o.call)?clearDX():setDX(n.o.lat,n.o.lon,n.o.call,`PSK · ${n.o.role==="tx"?"słyszy Cię":"słyszysz"} · ${n.o.band}`);
+  clearDX();
+});
+// double click on the map sets a target at that point
+cv.addEventListener("dblclick",e=>{
+  const r=cv.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;if(nearest(mx,my))return;
+  const ll=proj.invert([mx,my]);if(!ll||!isFinite(ll[0])||Math.abs(ll[1])>90)return;
+  S.selSpotId=null;S.aprsSel=null;S.sondeSel=null;setDX(ll[1],norm180(ll[0]),null,"punkt na mapie");
+});
+$("clearDx").addEventListener("click",clearDX);
+async function loadWorld(){
+  setStatus("map",{s:"load"});
+  try{const r=await fetch("https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json");const t=await r.json();
+    S.world={land:topojson.feature(t,t.objects.land),borders:topojson.mesh(t,t.objects.countries,(a,b)=>a!==b)};
+    setStatus("map",{s:"ok",t:new Date()});setupProj();drawMap();}
+  catch(e){setStatus("map",{s:"err",msg:e.message})}
+}
+new ResizeObserver(()=>{setupProj();drawMap()}).observe($("mapbox"));
+
+/* ======================= settings ======================= */
+const dlg=$("dlg");
+$("btnSettings").addEventListener("click",()=>{
+  $("sCall").value=CFG.call;$("sGrid").value=toGrid(CFG.lat,CFG.lon,6);$("sLat").value=CFG.lat.toFixed(4);$("sLon").value=CFG.lon.toFixed(4);
+  $("sProj").value=CFG.proj;$("sUnits").value=CFG.units;$("sH24").value=CFG.h24?"1":"0";$("sAge").value=String(CFG.age);
+  $("sAprsR").value=CFG.aprsRange;$("sSondeR").value=CFG.sondeRange;$("sBridge").value=CFG.bridge;$("sErr").textContent="";
+  $("sWatch").value=CFG.watch||"";$("sAlAprs").value=CFG.alertAprsKm;$("sAlSonde").value=CFG.alertSondeKm;$("sAlSat").value=CFG.alertSatEl;
+  $("sAlSw").value=CFG.alertSw?"1":"0";$("sAlSound").value=CFG.alertSound?"1":"0";dlg.showModal()});
+$("sTest").addEventListener("click",()=>{CFG.alertSound=$("sAlSound").value==="1";dlg.close();
+  alertPush("test:"+Date.now(),"Przykładowy alarm · ISS: początek przelotu · az 245° · maks. elewacja 62°",null)});
+$("sCancel").addEventListener("click",()=>dlg.close());
+$("sGrid").addEventListener("input",()=>{const p=fromGrid($("sGrid").value);if(p){$("sLat").value=p.lat.toFixed(4);$("sLon").value=p.lon.toFixed(4)}});
+$("setForm").addEventListener("submit",e=>{
+  e.preventDefault();const lat=parseFloat($("sLat").value.replace(",",".")),lon=parseFloat($("sLon").value.replace(",","."));
+  const call=$("sCall").value.trim().toUpperCase();
+  if(!call){$("sErr").textContent="Podaj znak wywoławczy.";return}
+  if(!(Math.abs(lat)<=90&&Math.abs(lon)<=180)){$("sErr").textContent="Pozycja poza zakresem: szerokość −90…90, długość −180…180.";return}
+  const ar=Math.round(+$("sAprsR").value),sr=Math.round(+$("sSondeR").value),br=$("sBridge").value.trim()||DEFAULTS.bridge;
+  if(!(ar>=5&&ar<=1000)||!(sr>=10&&sr<=2000)){$("sErr").textContent="Zasięg APRS: 5–1000 km, radiosond: 10–2000 km.";return}
+  if(!/^https?:\/\//.test(br)){$("sErr").textContent="Adres mostka musi zaczynać się od http:// lub https://";return}
+  const moved=lat!==CFG.lat||lon!==CFG.lon,ageCh=+$("sAge").value!==CFG.age,aprsCh=moved||ar!==CFG.aprsRange||br!==CFG.bridge,sondeCh=moved||sr!==CFG.sondeRange;
+  const num=(id,lo,hi,d)=>{const v=Math.round(+$(id).value);return isFinite(v)?Math.min(hi,Math.max(lo,v)):d};
+  Object.assign(CFG,{call,lat,lon,proj:$("sProj").value,units:$("sUnits").value,h24:$("sH24").value==="1",age:+$("sAge").value,aprsRange:ar,sondeRange:sr,bridge:br,
+    watch:$("sWatch").value.trim(),alertAprsKm:num("sAlAprs",0,1000,15),alertSondeKm:num("sAlSonde",0,2000,30),alertSatEl:num("sAlSat",0,90,10),
+    alertSw:$("sAlSw").value==="1",alertSound:$("sAlSound").value==="1"});save();dlg.close();if(CFG.watch)loadSpots();
+  renderAll();if(moved){loadWx("de");if(S.sats.length){computePasses();updateSats()}}if(moved||ageCh)loadSpots();
+  if(aprsCh){S.aprs.clear();S.aprsSince=0;loadAPRS()}if(sondeCh)loadSondes();
+  if(pskSubCall!==myCall()||moved){S.psk.tx.clear();S.psk.rx.clear();S.psk.best={tx:0,rx:0};S.psk.primed=false;pskConnect();loadPskHistory()}
+});
+/* ======================= first visit: ask for the visitor's station ======================= */
+// Shown once per browser until a station is given or the visitor chooses to look around.
+const welcome=$("welcome");
+function maybeWelcome(){
+  if(CFG.welcomed)return;
+  if(CFG.call&&CFG.call!=="SP0CALL"){CFG.welcomed=true;save();return} // an existing setup
+  $("wCall").value="";$("wGrid").value="";$("wErr").textContent="";welcome.showModal();setTimeout(()=>$("wGrid").focus(),50);
+}
+$("wLocate").addEventListener("click",()=>{
+  const info=$("wLocInfo");
+  if(!navigator.geolocation){info.textContent="ta przeglądarka nie udostępnia lokalizacji";return}
+  info.textContent="ustalam położenie…";
+  navigator.geolocation.getCurrentPosition(p=>{const g=toGrid(p.coords.latitude,p.coords.longitude,6);$("wGrid").value=g;info.textContent=`${fmtLL(p.coords.latitude,p.coords.longitude)} → ${g}`;
+      welcome.dataset.lat=p.coords.latitude;welcome.dataset.lon=p.coords.longitude},
+    e=>{info.textContent=e.code===1?"brak zgody na lokalizację: wpisz lokator ręcznie":"nie udało się ustalić położenia: wpisz lokator ręcznie"},
+    {enableHighAccuracy:false,timeout:15000,maximumAge:6e5});
+});
+$("wGrid").addEventListener("input",()=>{delete welcome.dataset.lat;delete welcome.dataset.lon});
+$("wSkip").addEventListener("click",()=>{CFG.welcomed=true;save();welcome.close()});
+welcome.addEventListener("cancel",e=>{e.preventDefault();CFG.welcomed=true;save();welcome.close()});
+$("wForm").addEventListener("submit",e=>{
+  e.preventDefault();
+  const call=$("wCall").value.trim().toUpperCase(),grid=$("wGrid").value.trim();
+  if(call&&!/^[A-Z0-9]{3,7}(\/[A-Z0-9]{1,4})?(-\d{1,2})?$/.test(call)){$("wErr").textContent="Znak wygląda na niepoprawny. Wpisz np. SP5ABC albo zostaw puste.";return}
+  const p=fromGrid(grid);
+  if(!p){$("wErr").textContent="Podaj lokator, np. KO02 albo KO02MF, albo użyj przycisku lokalizacji.";return}
+  const lat=welcome.dataset.lat?+welcome.dataset.lat:p.lat,lon=welcome.dataset.lon?+welcome.dataset.lon:p.lon;
+  Object.assign(CFG,{call:call||"SP0CALL",lat:+lat.toFixed(4),lon:+lon.toFixed(4),welcomed:true});save();
+  location.reload(); // every source reloads for the new station
+});
+function renderAll(){renderDE();renderMapTools();setupProj();resetZoom();refreshPanes();renderSpots();renderAPRS();renderSondes();updateTicker();drawMap();tickClock()}
+$("sReset").addEventListener("click",()=>{CFG.slots=structuredClone(DEFAULTS.slots);CFG.view="spots";CFG.layers={...DEFAULTS.layers};CFG.proj="eq";CFG.bands=[];save();dlg.close();renderLayout();renderView();renderAll();renderFilters()});
+
+/* ======================= boot ======================= */
+renderDE();renderLayout();renderMapTools();renderView();renderStatus();updateTicker();tickClock();maybeWelcome();
+setInterval(tickClock,1000);
+loadWorld();loadSpots();loadSpaceWx();loadXray();loadWx("de");loadTLE();if(CFG.layers.aurora)loadAurora();
+loadAPRS();loadSondes();if(CFG.layers.muf)loadMuf();
+setInterval(()=>{if(CFG.layers.muf)loadMuf()},15*60e3);setInterval(()=>{updateTicker();renderBandCond()},6e4);
+setInterval(loadAPRS,10e3);setInterval(loadSondes,30e3);
+loadHabs();setInterval(loadHabs,2*60e3);
+setInterval(loadSpots,60e3);setInterval(loadSpaceWx,5*60e3);setInterval(loadXray,3*60e3);
+setInterval(()=>{loadWx("de");if(S.dx)loadWx("dx")},15*60e3);setInterval(renderSDO,15*60e3);
+setInterval(()=>{updateSats();drawMap()},5e3);setInterval(()=>{if(CFG.layers.aurora)loadAurora()},10*60e3);
+setInterval(loadTLE,6*36e5);
+pskConnect();loadPskHistory();setInterval(loadPskHistory,5*60e3);setInterval(()=>{pskPrune();renderPSK();drawMapSoon()},60e3);
+</script>
+</body>
+</html>

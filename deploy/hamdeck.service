@@ -1,0 +1,27 @@
+[Unit]
+Description=HamDeck - strona i mostek (APRS-IS, SondeHub, PSK Reporter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hamdeck
+Group=hamdeck
+WorkingDirectory=/opt/hamdeck
+# --call: znak do logowania w APRS-IS (tylko odbiór, bez hasła); install.sh wpisuje tu Twój znak
+ExecStart=/usr/bin/node /opt/hamdeck/aprs-bridge.mjs --port 8073 --call N0CALL
+Restart=always
+RestartSec=5
+
+# mostek tylko czyta swoje pliki i łączy się z siecią
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
